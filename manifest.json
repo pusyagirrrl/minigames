@@ -1,0 +1,11 @@
+{
+  "display_name": "PUSYA GAMES 🎮",
+  "version": "1.10.0",
+  "loading_order": 100,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "PUSYA",
+  "auto_update": false
+}
