@@ -1,10 +1,10 @@
-// PUSYA GAMES 1.10.1
+// PUSYA GAMES 1.10.2
 (function (platform) {
 'use strict';
 function loadColoringCatalog() { return import("./coloring-data.js?v=1.10.1").then(function (module) { return module.default; }); }
 // ── core.js ──
 // PUSYA GAMES v1.0 — ядро: окно, меню игр, хранилище, окна-диалоги.
-var VERSION = '1.10.1';
+var VERSION = '1.10.2';
 
 // Окно живёт в документе фрагмента. При повторном монтировании старая копия
 // снимает свои обработчики и удаляет свой корень.
@@ -121,7 +121,11 @@ var IC = {
   hint: ico('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>'),
   info: ico('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>'),
   palette: ico('<path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 22 9.7C22 5.9 17.5 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/>'),
-  cards: ico('<rect x="3" y="6" width="11" height="15" rx="2"/><path d="M8 3h11a2 2 0 0 1 2 2v13"/>')
+  cards: ico('<rect x="3" y="6" width="11" height="15" rx="2"/><path d="M8 3h11a2 2 0 0 1 2 2v13"/>'),
+  plus: ico('<path d="M12 5v14M5 12h14"/>'),
+  minus: ico('<path d="M5 12h14"/>'),
+  fill: ico('<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>'),
+  dice: ico('<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/>')
 };
 
 // ── реестр игр ──
@@ -142,6 +146,14 @@ function build() {
     '<div class="pg-modal"><div class="pg-dlg"></div></div><div class="pg-toast"></div><div class="pg-mobile-scroll" aria-hidden="true" hidden><div></div></div>' +
     '<svg width="0" height="0" style="position:absolute;width:0;height:0" aria-hidden="true"><defs>' + SHARED_DEFS() + '</defs></svg>';
   // SillyTavern's mobile body is fixed and may have no height.
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', 'PUSYA GAMES');
+  var innerDlg = root.querySelector('.pg-dlg');
+  innerDlg.setAttribute('role', 'dialog');
+  innerDlg.setAttribute('aria-modal', 'true');
+  innerDlg.setAttribute('aria-label', 'PUSYA GAMES');
+  root.querySelector('.pg-toast').setAttribute('role', 'status');
   (platform === 'st' ? pdoc.documentElement : (pdoc.body || pdoc.documentElement)).appendChild(root);
   applyTheme();
   titleEl = root.querySelector('.pg-title'); toolsEl = root.querySelector('.pg-tools');
@@ -214,6 +226,7 @@ function ensureDock() {
   dockEl = pdoc.getElementById('pg-dock');
   if (!dockEl) {
     dockEl = el('div'); dockEl.id = 'pg-dock'; dockEl.innerHTML = DOCK_SVG;
+    dockEl.setAttribute('role', 'button'); dockEl.setAttribute('aria-label', 'PUSYA GAMES');
     (platform === 'st' ? pdoc.documentElement : (pdoc.body || pdoc.documentElement)).appendChild(dockEl);
     var drag = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
     var down = function (e) { drag = true; moved = false; var p = e.touches ? e.touches[0] : e, r = dockEl.getBoundingClientRect(); ox = r.left; oy = r.top; sx = p.clientX; sy = p.clientY; };
@@ -507,6 +520,31 @@ function setupGameWindow() {
   var frame = 0, pendingLayout = 0, drag = null, scrolled = null, observed = [];
   var scrollers = '.pg-hub,.pg-color-gallery,.pg-color,.pg-dp,.pg-clu,.pg-dlg,.pg-help';
   var layoutObserver = typeof pwin.ResizeObserver === 'function' ? new pwin.ResizeObserver(scheduleScrollbar) : null;
+  // После шторки уведомлений и смены отступов Tavo окно меняет высоту без события resize.
+  // Следим за самим полем игры и пересчитываем раскладку, как только его размер стал другим.
+  var bodySize = '', bodyFrame = 0, wakeTimers = [];
+  function relayoutGame() {
+    bodyFrame = 0;
+    if (!root || !root.classList.contains('on')) { bodySize = ''; return; }
+    var r = bodyEl.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var k = Math.round(r.width) + 'x' + Math.round(r.height);
+    if (k === bodySize) return;
+    bodySize = k;
+    if (cur) cur.resizers.forEach(function (f) { try { f(); } catch (e) {} });
+  }
+  function queueRelayout() { if (!bodyFrame) bodyFrame = pwin.requestAnimationFrame(relayoutGame); }
+  function wakeRelayout() {
+    if (pdoc.visibilityState === 'hidden') return;
+    wakeTimers.forEach(clearTimeout);
+    wakeTimers = [150, 600].map(function (ms) { return setTimeout(function () { bodySize = ''; relayoutGame(); }, ms); });
+  }
+  var bodyObserver = typeof pwin.ResizeObserver === 'function' ? new pwin.ResizeObserver(queueRelayout) : null;
+  if (bodyObserver) bodyObserver.observe(bodyEl);
+  pdoc.addEventListener('visibilitychange', wakeRelayout);
+  pwin.addEventListener('pageshow', wakeRelayout);
+  pwin.addEventListener('focus', wakeRelayout);
+  if (pwin.visualViewport) pwin.visualViewport.addEventListener('resize', queueRelayout);
 
   function desktop() { return media.matches && !phone; }
 
@@ -629,6 +667,13 @@ function setupGameWindow() {
   applyWindow();
   disposeWindow = function () {
     content.disconnect();
+    if (bodyObserver) bodyObserver.disconnect();
+    if (bodyFrame) pwin.cancelAnimationFrame(bodyFrame);
+    wakeTimers.forEach(clearTimeout);
+    pdoc.removeEventListener('visibilitychange', wakeRelayout);
+    pwin.removeEventListener('pageshow', wakeRelayout);
+    pwin.removeEventListener('focus', wakeRelayout);
+    if (pwin.visualViewport) pwin.visualViewport.removeEventListener('resize', queueRelayout);
     if (layoutObserver) layoutObserver.disconnect();
     pwin.removeEventListener('resize', applyWindow);
     if (media.removeEventListener) media.removeEventListener('change', applyWindow);
@@ -3034,17 +3079,17 @@ function mountColoring(ctx) {
   var key, picture, done, selected, hinted = -1, regionPaths, regionLabels, remainingCounts, progressText;
   var wrap = el('div', 'pg-color'), gallery = el('div', 'pg-color-gallery');
   var nav = el('div', 'pg-color-nav'), title = el('b', 'pg-color-title');
-  var back = el('button', 'pg-btn sec sm', '← ' + L('coloringGallery'));
-  var hint = el('button', 'pg-btn sec sm pg-color-hint', '💡 ' + L('coloringHint'));
+  var back = el('button', 'pg-btn sec sm pg-btn-ic', IC.back + '<span>' + L('coloringGallery') + '</span>');
+  var hint = el('button', 'pg-btn sec sm pg-color-hint pg-btn-ic', IC.hint + '<span>' + L('coloringHint') + '</span>');
   back.type = hint.type = 'button';
   back.onclick = showGallery;
   hint.onclick = showHint;
   nav.append(back, title);
   var board = el('div', 'pg-color-board'), palette = el('div', 'pg-color-palette');
   var zoom = el('div', 'pg-color-zoom');
-  var zoomOut = el('button', 'pg-btn sec sm', '−');
+  var zoomOut = el('button', 'pg-btn sec sm pg-btn-ic', IC.minus);
   var zoomReset = el('button', 'pg-btn sec sm', '1×');
-  var zoomIn = el('button', 'pg-btn sec sm', '+');
+  var zoomIn = el('button', 'pg-btn sec sm pg-btn-ic', IC.plus);
   zoomOut.setAttribute('aria-label', L('coloringZoomOut'));
   zoomReset.setAttribute('aria-label', L('coloringZoomReset'));
   zoomIn.setAttribute('aria-label', L('coloringZoomIn'));
@@ -5895,7 +5940,7 @@ reg({
       for (var r = 0; r < N; r++) { var ok = String(ngClues(cur.slice(r * N, r * N + N).map(function (v) { return v === 1; }))) === String(rowC[r]); B.querySelector('.ngr[data-r="' + r + '"]').classList.toggle('ok', ok); }
       for (var c = 0; c < N; c++) { var col = []; for (var r2 = 0; r2 < N; r2++) col.push(cur[r2 * N + c] === 1); B.querySelector('.ngc[data-c="' + c + '"]').classList.toggle('ok', String(ngClues(col)) === String(colC[c])); }
       bar.innerHTML = '';
-      var mb = el('button', 'pg-btn sm' + (crossMode ? ' sec' : ''), crossMode ? '✕ ' + L('ngCross') : '■ ' + L('ngFill'));
+      var mb = el('button', 'pg-btn sm pg-btn-ic' + (crossMode ? ' sec' : ''), crossMode ? IC.close + '<span>' + L('ngCross') + '</span>' : IC.fill + '<span>' + L('ngFill') + '</span>');
       mb.onclick = function () { crossMode = !crossMode; draw(); }; bar.appendChild(mb);
     }
     function stats() { ctx.stats([[L('ngPic'), done ? L('ng.' + name) : '?'], [L('level'), N + '×' + N], [L('flSolved'), DB.best['nono.n'] || 0]]); }
@@ -6415,7 +6460,7 @@ reg({
     function draw(anim) {
       var me = turn === 0 || !vsAI(), canPick = rolls > 0 && !busy && me && !over;
       var h = '<div class="pg-dpd">' + dice.map(function (v, i) { return dieHTML(v, i, anim); }).join('') + '</div>';
-      h += '<div class="pg-dpb"><button class="pg-btn" data-a="roll"' + (rolls >= 3 || busy || over || !me ? ' disabled' : '') + '>🎲 ' + (rolls ? L('dpReroll', { n: 3 - rolls }) : L('bgRoll')) + '</button></div>';
+      h += '<div class="pg-dpb"><button class="pg-btn pg-btn-ic" data-a="roll"' + (rolls >= 3 || busy || over || !me ? ' disabled' : '') + '>' + IC.dice + '<span>' + (rolls ? L('dpReroll', { n: 3 - rolls }) : L('bgRoll')) + '</span></button></div>';
       h += '<div class="pg-dpt"><table><tr><th></th><th>' + (vsAI() ? L('ckYou') : L('score')) + '</th>' + (vsAI() ? '<th>' + L('ckAI') + '</th>' : '') + '</tr>';
       DP_CATS.forEach(function (k, idx) {
         if (idx === 6) {
@@ -7316,7 +7361,7 @@ reg({
       bar.innerHTML = '';
       if (over || !G) return;
       if (!rolled) {
-        if (human()) { var b = el('button', 'pg-btn', '🎲 ' + L('bgRoll')); b.onclick = roll; bar.appendChild(b); }
+        if (human()) { var b = el('button', 'pg-btn pg-btn-ic', IC.dice + '<span>' + L('bgRoll') + '</span>'); b.onclick = roll; bar.appendChild(b); }
         return;
       }
       var d = el('div', 'pg-dice'), usedLeft = rem.slice(), html = '';
