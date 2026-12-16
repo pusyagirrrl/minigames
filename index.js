@@ -1,10 +1,9 @@
-// PUSYA GAMES 1.10.2
+// PUSYA GAMES 1.11.1
 (function (platform) {
 'use strict';
-function loadColoringCatalog() { return import("./coloring-data.js?v=1.10.1").then(function (module) { return module.default; }); }
 // ── core.js ──
 // PUSYA GAMES v1.0 — ядро: окно, меню игр, хранилище, окна-диалоги.
-var VERSION = '1.10.2';
+var VERSION = '1.11.1';
 
 // Окно живёт в документе фрагмента. При повторном монтировании старая копия
 // снимает свои обработчики и удаляет свой корень.
@@ -140,9 +139,11 @@ function build() {
   disposeWindow();
   var old = pdoc.getElementById(ROOT_ID); if (old && old.parentNode) old.parentNode.removeChild(old);
   root = el('div', platform === 'st' ? 'pg-st' : ''); root.id = ROOT_ID;
-  root.innerHTML = '<div class="pg-scr"><header class="pg-top"><button class="pg-ib" data-a="back"></button><div class="pg-title"></div>' +
-    '<div class="pg-window-actions"><button type="button" class="pg-ib pg-font">Aa</button><button type="button" class="pg-ib pg-expand"></button></div><div class="pg-tools"></div></header>' +
-    '<div class="pg-stats"></div><div class="pg-body"></div><button type="button" class="pg-resize-grip"></button></div>' +
+  root.innerHTML = '<div class="pg-scr"><div class="pg-grab" aria-hidden="true"><i></i></div><header class="pg-top"><div class="pg-title"></div></header>' +
+    '<div class="pg-stats"></div><div class="pg-body"></div>' +
+    '<footer class="pg-bar"><button class="pg-ib" data-a="back"></button><div class="pg-bar-gap"></div><div class="pg-tools"></div>' +
+    '<div class="pg-window-actions"><button type="button" class="pg-ib pg-font">Aa</button><button type="button" class="pg-ib pg-expand"></button><button type="button" class="pg-ib pg-x"></button></div></footer>' +
+    '<button type="button" class="pg-resize-grip"></button></div>' +
     '<div class="pg-modal"><div class="pg-dlg"></div></div><div class="pg-toast"></div><div class="pg-mobile-scroll" aria-hidden="true" hidden><div></div></div>' +
     '<svg width="0" height="0" style="position:absolute;width:0;height:0" aria-hidden="true"><defs>' + SHARED_DEFS() + '</defs></svg>';
   // SillyTavern's mobile body is fixed and may have no height.
@@ -161,6 +162,9 @@ function build() {
   modalEl = root.querySelector('.pg-modal'); dlgEl = root.querySelector('.pg-dlg'); toastEl = root.querySelector('.pg-toast');
   backBtn = root.querySelector('[data-a=back]');
   backBtn.onclick = function () { if (modalEl.classList.contains('on') && modalEl.dataset.lock) return; closeModal(); back(); };
+  var hideBtn = root.querySelector('.pg-x');
+  hideBtn.innerHTML = IC.close; hideBtn.title = L('closeKeep'); hideBtn.setAttribute('aria-label', hideBtn.title);
+  hideBtn.onclick = hide;
   modalEl.addEventListener('click', function (e) { if (e.target === modalEl && !modalEl.dataset.lock) closeModal(); });
   setupGameWindow();
 }
@@ -183,10 +187,17 @@ function open() {
   if (root.classList.contains('on')) return;
   root.classList.add('on'); refreshGameWindow();
   if (!cur) hub();
+  else { cur.show(); forceGameRelayout(); }
   if (platform === 'st') backBtn.focus({ preventScroll: true });
   syncDock();
 }
 function close() { if (cur) leaveGame(); closeModal(); root.classList.remove('on'); syncDock(); }
+// Крестик в игре: окно прячется, партия остаётся открытой и вернётся при следующем открытии.
+function hide() {
+  if (!root || !root.classList.contains('on')) return;
+  if (!cur) { close(); return; }
+  cur.hide(); root.classList.remove('on'); syncDock();
+}
 
 // ── плавающий значок в чате: тап — открыть, перетаскивание — переложить ──
 var DOCK = 50, dockEl = null;
@@ -344,7 +355,7 @@ function openGame(id) {
   bodyEl.innerHTML = ''; statsEl.innerHTML = '';
   setTitle(tr(g.name) + ' <span class="pg-info">' + IC.info + '</span>', false, function () { if (!modalEl.classList.contains('on')) showHelp(g); }); setTools([]);
   GAME_STYLE = g.styles ? (DB.set.styles[id] || STYLE_DEF()) : null;
-  var live = true, leaves = [], resizers = [], keys = [];
+  var live = true, leaves = [], resizers = [], keys = [], hides = [], hiddenAt = 0, hiddenTotal = 0;
   var ctx = {
     id: id, body: bodyEl,
     alive: function () { return live && alive(); },
@@ -366,6 +377,9 @@ function openGame(id) {
     onLeave: function (f) { leaves.push(f); },
     onResize: function (f) { resizers.push(f); },
     onKey: function (f) { keys.push(f); },
+    // окно закрыли крестиком, игра ждёт: часы стоят, игры в реальном времени ставятся на паузу
+    onHide: function (f) { hides.push(f); },
+    now: function () { var t = Date.now(); return t - hiddenTotal - (hiddenAt ? t - hiddenAt : 0); },
     // Касания вместо pointer-событий: на iPhone лента чата перехватывает жест
     // как прокрутку и обрывает перетаскивание. Касания с preventDefault — нет.
     ptr: function (target, type, fn) {
@@ -416,7 +430,10 @@ function openGame(id) {
     },
     every: function (fn, ms) { var t = setInterval(function () { if (!ctx.alive()) { clearInterval(t); return; } fn(); }, ms); leaves.push(function () { clearInterval(t); }); return t; }
   };
-  cur = { g: g, ctx: ctx, leaves: leaves, resizers: resizers, keys: keys, kill: function () { live = false; } };
+  cur = { g: g, ctx: ctx, leaves: leaves, resizers: resizers, keys: keys, kill: function () { live = false; },
+    hide: function () { if (hiddenAt) return; hiddenAt = Date.now(); hides.forEach(function (f) { try { f(); } catch (e) {} }); },
+    show: function () { if (!hiddenAt) return; hiddenTotal += Date.now() - hiddenAt; hiddenAt = 0; } };
+  root.classList.add('pg-ingame');
   applyTheme();
   if (g.styles) ctx.tools([]);
   var mount = function () { try { g.mount(ctx); } catch (e) { console.error('[PUSYA GAMES]', e); toast('error: ' + e.message); } };
@@ -476,6 +493,7 @@ function swipeInput(ctx, board, threshold, turn, tap) {
 function leaveGame() {
   if (!cur) return;
   var c = cur; cur = null; GAME_STYLE = null;
+  if (root) root.classList.remove('pg-ingame');
   c.kill(); applyTheme();
   c.leaves.forEach(function (f) { try { f(); } catch (e) {} });
   closeModal();
@@ -484,7 +502,7 @@ function leaveGame() {
 var resizeT = 0;
 onWin('resize', function () {
   clearTimeout(resizeT);
-  resizeT = setTimeout(function () { if (cur) cur.resizers.forEach(function (f) { try { f(); } catch (e) {} }); }, 60);
+  resizeT = setTimeout(function () { if (cur && root && root.classList.contains('on')) cur.resizers.forEach(function (f) { try { f(); } catch (e) {} }); }, 60);
 });
 onWin('keydown', function (e) {
   if (!root || !root.classList.contains('on')) return;
@@ -509,6 +527,7 @@ function boot() {
 // Desktop window controls and the compact scroll indicator shared by both hosts.
 var disposeWindow = function () {};
 var refreshGameWindow = function () {};
+var forceGameRelayout = function () {};
 
 function setupGameWindow() {
   var panel = root.querySelector('.pg-scr'), expand = root.querySelector('.pg-expand');
@@ -534,6 +553,7 @@ function setupGameWindow() {
     if (cur) cur.resizers.forEach(function (f) { try { f(); } catch (e) {} });
   }
   function queueRelayout() { if (!bodyFrame) bodyFrame = pwin.requestAnimationFrame(relayoutGame); }
+  forceGameRelayout = function () { bodySize = ''; queueRelayout(); };
   function wakeRelayout() {
     if (pdoc.visibilityState === 'hidden') return;
     wakeTimers.forEach(clearTimeout);
@@ -548,30 +568,102 @@ function setupGameWindow() {
 
   function desktop() { return media.matches && !phone; }
 
+  // Свободное окно на телефоне: полоска сверху и заголовок двигают окно, уголок справа снизу
+  // меняет размер. Пока окно уменьшено, чат под ним листается и принимает касания.
+  var MIN_FW = 280, MIN_FH = 250, freeDrag = null, freeClick = 0;
+  var grabEl = root.querySelector('.pg-grab'), topEl = root.querySelector('.pg-top');
+  function freeBox() {
+    var ins = insets(), vw = root.clientWidth || pwin.innerWidth || 360, vh = root.clientHeight || pwin.innerHeight || 640;
+    return { vw: vw, vh: vh, top: Math.max(ins.topBar, ins.topSafe) + 6, bot: Math.max(ins.bottomInput, ins.bottomSafe) + 6 };
+  }
+  function clampFree(g) {
+    var a = freeBox(), maxW = Math.max(200, a.vw - 8), maxH = Math.max(160, a.vh - a.top - a.bot);
+    var w = Math.max(Math.min(MIN_FW, maxW), Math.min(+g.w || maxW, maxW));
+    var h = Math.max(Math.min(MIN_FH, maxH), Math.min(+g.h || maxH, maxH));
+    var x = Math.max(4, Math.min(+g.x || 0, a.vw - w - 4)), y = Math.max(a.top, Math.min(+g.y || 0, a.vh - h - a.bot));
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+  }
+  function isFree() { var g = DB.set.mobileWin; return !desktop() && !!(g && g.w); }
+  function defaultFree() {
+    var a = freeBox(), w = Math.min(560, a.vw - 16), h = Math.round((a.vh - a.top - a.bot) * .62);
+    return clampFree({ x: (a.vw - w) / 2, y: a.vh - a.bot - h, w: w, h: h });
+  }
+  function applyFree() {
+    var free = isFree();
+    root.classList.toggle('pg-free', free);
+    if (!free) return;
+    var g = clampFree(DB.set.mobileWin);
+    root.style.setProperty('--pg-fx', g.x + 'px');
+    root.style.setProperty('--pg-fy', g.y + 'px');
+    root.style.setProperty('--pg-fw', g.w + 'px');
+    root.style.setProperty('--pg-fh', g.h + 'px');
+  }
+  function pointOf(e) { var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e; return { x: t.clientX, y: t.clientY }; }
+  function freeDown(kind) {
+    return function (e) {
+      if (desktop() || (e.type === 'mousedown' && e.button)) return;
+      if (kind === 'move' && e.target.closest && e.target.closest('button,a,select,input')) return;
+      var p = pointOf(e), r = panel.getBoundingClientRect(), o = root.getBoundingClientRect();
+      freeDrag = { kind: kind, sx: p.x, sy: p.y, x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height, moved: false };
+      if (kind === 'size' && e.cancelable) e.preventDefault();
+    };
+  }
+  function freeMove(e) {
+    if (!freeDrag) return;
+    var d = freeDrag, p = pointOf(e), dx = p.x - d.sx, dy = p.y - d.sy;
+    if (!d.moved && Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+    if (e.cancelable) e.preventDefault();
+    d.moved = true; root.classList.add('pg-win-drag');
+    DB.set.mobileWin = clampFree(d.kind === 'move' ? { x: d.x + dx, y: d.y + dy, w: d.w, h: d.h } : { x: d.x, y: d.y, w: d.w + dx, h: d.h + dy });
+    applyFree();
+  }
+  function freeUp() {
+    if (!freeDrag) return;
+    var d = freeDrag; freeDrag = null; root.classList.remove('pg-win-drag');
+    if (!d.moved) return;
+    freeClick = Date.now(); DB.set.mobileWinLast = DB.set.mobileWin;
+    applyWindow(); saveDB();
+  }
+  var moveDown = freeDown('move'), sizeDown = freeDown('size');
+  [grabEl, topEl].forEach(function (node) { node.addEventListener('touchstart', moveDown, { passive: true }); node.addEventListener('mousedown', moveDown); });
+  grip.addEventListener('touchstart', sizeDown, { passive: false }); grip.addEventListener('mousedown', sizeDown);
+  pwin.addEventListener('touchmove', freeMove, { passive: false }); pwin.addEventListener('mousemove', freeMove);
+  pwin.addEventListener('touchend', freeUp); pwin.addEventListener('touchcancel', freeUp); pwin.addEventListener('mouseup', freeUp);
+  // после перетаскивания за заголовок не открываем справку игры
+  topEl.addEventListener('click', function (e) { if (Date.now() - freeClick < 450) { e.stopPropagation(); e.preventDefault(); } }, true);
+  function disposeFree() {
+    pwin.removeEventListener('touchmove', freeMove); pwin.removeEventListener('mousemove', freeMove);
+    pwin.removeEventListener('touchend', freeUp); pwin.removeEventListener('touchcancel', freeUp); pwin.removeEventListener('mouseup', freeUp);
+  }
+
   function applyWindow() {
     var full = desktop() && !!DB.set.windowWide, size = DB.set.windowSize;
     root.classList.toggle('pg-desktop', desktop());
     root.classList.toggle('pg-expanded', full);
     root.classList.toggle('pg-sized', desktop() && !full && !!size);
+    applyFree();
     if (size) {
       panel.style.setProperty('--pg-custom-width', Math.max(420, Number(size.width) || 560) + 'px');
       panel.style.setProperty('--pg-custom-height', Math.max(360, Number(size.height) || 530) + 'px');
     }
     var scale = Number(DB.set.fontScale);
     root.style.setProperty('--pg-text-scale', desktop() && [1, 1.15, 1.3].indexOf(scale) >= 0 ? scale : 1);
-    expand.innerHTML = full ? IC.shrink : IC.expand;
-    expand.title = L(full ? 'compactWindow' : 'expandWindow');
+    var big = desktop() ? full : !isFree();
+    expand.innerHTML = big ? IC.shrink : IC.expand;
+    expand.title = desktop() ? L(full ? 'compactWindow' : 'expandWindow') : L(big ? 'shrinkWindow' : 'growWindow');
     expand.setAttribute('aria-label', expand.title);
-    expand.setAttribute('aria-pressed', String(full));
+    expand.setAttribute('aria-pressed', String(desktop() && full));
     scheduleScrollbar();
     if (!pendingLayout) pendingLayout = pwin.requestAnimationFrame(function () {
       pendingLayout = 0;
-      if (cur) cur.resizers.forEach(function (f) { try { f(); } catch (e) {} });
+      if (cur && root.classList.contains('on')) cur.resizers.forEach(function (f) { try { f(); } catch (e) {} });
     });
   }
 
   expand.onclick = function () {
-    DB.set.windowWide = !DB.set.windowWide;
+    if (desktop()) DB.set.windowWide = !DB.set.windowWide;
+    else if (isFree()) { DB.set.mobileWinLast = DB.set.mobileWin; DB.set.mobileWin = null; }
+    else DB.set.mobileWin = DB.set.mobileWinLast && DB.set.mobileWinLast.w ? clampFree(DB.set.mobileWinLast) : defaultFree();
     applyWindow();
     saveDB();
   };
@@ -667,6 +759,7 @@ function setupGameWindow() {
   applyWindow();
   disposeWindow = function () {
     content.disconnect();
+    disposeFree();
     if (bodyObserver) bodyObserver.disconnect();
     if (bodyFrame) pwin.cancelAnimationFrame(bodyFrame);
     wakeTimers.forEach(clearTimeout);
@@ -759,13 +852,19 @@ var STR = {
     "coloringRegions": "{n} участков",
     "coloringEmpty": "Здесь пока нет рисунков",
     "coloringLoading": "Загружаем раскраски…",
-    "coloringLoadError": "Раскраски не загрузились. Проверь файлы расширения и обнови страницу.",
+    "coloringLoadError": "Раскраски не загрузились. Проверь интернет и попробуй ещё раз.",
     "coloringOriginal": "Оригинал",
     "coloringEarlier": "старая версия",
     "textSize": "Размер текста",
     "expandWindow": "Расширить окно",
     "compactWindow": "Вернуть компактное окно",
     "resizeWindow": "Размер окна. Двойной щелчок сбрасывает размер",
+    "shrinkWindow": "Уменьшить окно, чтобы видеть чат",
+    "closeKeep": "Закрыть, игра подождёт",
+    "growWindow": "Развернуть окно",
+    "coloringOffline": "Нет связи с каталогом. Подключись к интернету и снова открой раскраски.",
+    "coloringPictureLoading": "Загружаем рисунок…",
+    "coloringPictureError": "Рисунок не загрузился. Проверь интернет и попробуй ещё раз",
     "coloringSavedVariants": "Другие сохранения",
     "helpOk": "Понятно, играть",
     "fcTooMany": "Столько карт сразу не перенести: сейчас можно до {n}. Освободите ячейку или столбец",
@@ -1015,13 +1114,19 @@ var STR = {
     "coloringRegions": "{n} areas",
     "coloringEmpty": "No pictures here yet",
     "coloringLoading": "Loading coloring pictures…",
-    "coloringLoadError": "Couldn't load the pictures. Check the extension files and reload the page.",
+    "coloringLoadError": "Couldn't load the pictures. Check your connection and try again.",
     "coloringOriginal": "Original artwork",
     "coloringEarlier": "earlier version",
     "textSize": "Text size",
     "expandWindow": "Expand window",
     "compactWindow": "Return to compact window",
     "resizeWindow": "Resize window. Double-click to reset",
+    "shrinkWindow": "Shrink the window to see the chat",
+    "closeKeep": "Close; the game will wait",
+    "growWindow": "Expand window",
+    "coloringOffline": "Connect to the internet and reopen the coloring gallery.",
+    "coloringPictureLoading": "Loading the picture…",
+    "coloringPictureError": "The picture didn't load. Check your connection and try again",
     "coloringSavedVariants": "Other saved versions",
     "helpOk": "Got it, play",
     "fcTooMany": "Too many cards to move at once: up to {n} right now. Free a cell or a column",
@@ -1796,6 +1901,89 @@ function skMahjong(f, skin) {
   }
   return '<svg viewBox="0 0 64 80" stroke-linecap="round" stroke-linejoin="round">' + s + '</svg>';
 }
+
+// ── coloring-online.js ──
+var COLORING_BASES = ['https://raw.githubusercontent.com/pusyagirrrl/pusya-games-coloring/main/',
+  'https://cdn.jsdelivr.net/gh/pusyagirrrl/pusya-games-coloring@main/'];
+// Раскраски лежат в репозитории pusya-games-coloring: каталог, миниатюры и по файлу на рисунок.
+// Каталог запоминается в localStorage, файлы рисунков (их имена меняются вместе с содержимым) — в Cache Storage.
+var COLORING_CATALOG_KEY = 'pusya_games_coloring_catalog_v1', COLORING_CACHE = 'pusya-games-coloring-v1';
+function coloringFetch(path, ms) {
+  var i = 0;
+  function attempt() {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
+    return fetch(COLORING_BASES[i] + path, ctl ? { signal: ctl.signal } : {}).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (text) { clearTimeout(timer); return text; }, function (error) {
+      clearTimeout(timer);
+      if (++i < COLORING_BASES.length) return attempt();
+      throw error;
+    });
+  }
+  return attempt();
+}
+function coloringStorage() {
+  try { return typeof caches !== 'undefined' && caches && typeof caches.open === 'function' ? caches : null; } catch (e) { return null; }
+}
+function loadColoringFile(path) {
+  var store = coloringStorage(), key = COLORING_BASES[0] + path;
+  function download(cache) {
+    return coloringFetch(path, 45000).then(function (text) {
+      var data = JSON.parse(text);
+      if (cache) { try { cache.put(key, new Response(text, { headers: { 'Content-Type': 'application/json' } })).catch(function () {}); } catch (e) {} }
+      return data;
+    });
+  }
+  if (!store) return download(null);
+  return Promise.resolve().then(function () { return store.open(COLORING_CACHE); }).then(function (cache) {
+    return cache.match(key).then(function (hit) { return hit ? hit.json() : download(cache); }, function () { return download(cache); });
+  }, function () { return download(null); });
+}
+function loadColoringCatalog() {
+  return coloringFetch('catalog.json', 9000).then(function (text) {
+    var data = JSON.parse(text);
+    if (!data || !Array.isArray(data.pictures)) throw new Error('catalog');
+    try { pwin.localStorage.setItem(COLORING_CATALOG_KEY, text); } catch (e) {}
+    return data;
+  }).catch(function (error) {
+    var cached = null;
+    try { cached = JSON.parse(pwin.localStorage.getItem(COLORING_CATALOG_KEY)); } catch (e) {}
+    if (cached && Array.isArray(cached.pictures)) return cached;
+    throw error;
+  });
+}
+
+function coloringPath(value) {
+  return typeof value === 'string' && /^[MmZzLlHhVvCcSsQqTtAa0-9eE+.,\s-]*$/.test(value);
+}
+
+function coloringPair(value) {
+  return Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
+}
+
+function validColoringArtwork(item, id, count) {
+  if (!Array.isArray(item) || item[0] !== id || !Array.isArray(item[3]) ||
+      !item[3].every(function (color) { return typeof color === 'string' && /^#[a-f0-9]{6}$/i.test(color); }) ||
+      !Array.isArray(item[4]) || item[4].length !== count ||
+      (item[7] && !coloringPath(item[7]))) return false;
+  if (!item[4].every(function (r) {
+    return Array.isArray(r) && Number.isInteger(r[0]) && r[0] >= 0 && r[0] < item[3].length &&
+      Number.isFinite(r[1]) && Number.isFinite(r[2]) && coloringPath(r[3]) &&
+      (r[4] == null || typeof r[4] === 'string' && /^[a-z0-9 ]{0,16}$/i.test(r[4])) &&
+      (r[5] == null || Number.isFinite(r[5]));
+  })) return false;
+  var credit = item[5];
+  if (!credit) return true;
+  if (!coloringPair(credit.viewBox) || !credit.viewBox.every(function (n) { return n > 0; })) return false;
+  var art = credit.refined;
+  return !art || coloringPair(art.sourceSize) && art.sourceSize.every(function (n) { return n > 0; }) &&
+    (!art.sourceOrigin || coloringPair(art.sourceOrigin)) &&
+    Array.isArray(art.lines) && art.lines.every(coloringPath) &&
+    Array.isArray(art.underdrawing) && art.underdrawing.every(coloringPath);
+}
+
 
 // ── games/match3.js ──
 // ── Три в ряд ──
@@ -2656,7 +2844,8 @@ reg({
     }
     function layout() {
       var rc = ctx.body.getBoundingClientRect();
-      W = Math.floor(Math.min(rc.width - 16, 460)); H = Math.floor(Math.min(rc.height - 12, W * 1.55));
+      // в низком окне поле сужается, чтобы пушка и запас рядов оставались видны
+      W = Math.floor(Math.min(rc.width - 16, 460, (rc.height - 12) / 1.3)); H = Math.floor(Math.min(rc.height - 12, W * 1.55));
       R = W / (COLS * 2); RH = R * Math.sqrt(3);
       maxRow = Math.floor((H - R * 5) / RH);
       cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
@@ -2909,87 +3098,30 @@ reg({
 });
 
 // ── games/coloring.js ──
-// Each region stores its palette index, number position, and outline.
-var COLORING_TRIAL_PICTURES = {
-  cat: {
-    title: { ru: 'Кот у окна', en: 'Cat by the Window' },
-    colors: ['#303864', '#56639a', '#ffe4a1', '#a16b75', '#eda768', '#ffd4a2', '#72a492', '#d8799e'],
-    regions: [
-      [3, 26, 34, 'M1 1H359V279H1Z'],
-      [0, 60, 53, 'M36 21H176V104H36Z'],
-      [1, 310, 68, 'M184 21H324V104H184Z'],
-      [1, 66, 135, 'M36 112H176V203H36Z'],
-      [0, 301, 127, 'M184 112H324V203H184Z'],
-      [2, 239, 53, 'M253 31A30 30 0 1 0 277 72C252 75 235 54 253 31Z'],
-      [2, 130, 48, 'M130 32L134 43 146 48 134 53 130 64 126 53 114 48 126 43Z'],
-      [2, 286, 87, 'M286 76L289 83 297 87 289 91 286 98 283 91 275 87 283 83Z'],
-      [3, 174, 237, 'M1 203H359V245H1Z'],
-      [4, 174, 263, 'M1 245H359V279H1Z'],
-      [4, 192, 178, 'M99 201C98 162 122 143 162 145 210 143 238 172 235 207 231 229 204 232 165 232H112C98 224 94 212 99 201Z'],
-      [5, 151, 212, 'M107 216C105 195 133 188 162 191 182 192 192 207 182 220H119Z'],
-      [4, 79, 181, 'M62 167L61 137 83 150 100 149 121 135 118 169C129 190 116 208 92 208 66 208 54 190 62 167Z'],
-      [5, 93, 197, 'M69 188C80 183 87 186 92 190 99 186 106 183 115 189 112 202 103 208 92 208 81 208 73 202 69 188Z'],
-      [5, 211, 221, 'M189 225C214 229 240 217 239 202 239 194 228 190 222 196 231 197 227 207 213 211L185 218Z'],
-      [6, 285, 158, 'M281 188C274 165 274 140 289 124 302 143 301 172 286 190Z'],
-      [6, 265, 172, 'M279 191C258 188 246 172 246 157 265 154 281 168 284 191Z'],
-      [6, 310, 170, 'M286 191C287 167 305 151 326 153 323 170 309 186 291 192Z'],
-      [7, 286, 207, 'M258 188H315L307 229H267Z'],
-      [7, 51, 222, 'M32 211H70L66 234H37Z'],
-      [7, 81, 221, 'M70 210H82C97 210 97 233 81 233H67Z']
-    ],
-    lines: 'M73 174q5 6 10 0m18 0q5 6 10 0m-21 7h5'
-  },
-  gamepad: {
-    title: { ru: 'Геймпад с ушками', en: 'Cat-Eared Gamepad' },
-    colors: ['#272142', '#7255a8', '#f593ca', '#c662a1', '#78dddf', '#ffcc79', '#9d84ed', '#fee2eb'],
-    regions: [
-      [0, 29, 27, 'M1 1H359V279H1Z'],
-      [1, 87, 42, 'M1 72L144 1H169L1 95Z'],
-      [1, 345, 193, 'M359 175L150 279H176L359 196Z'],
-      [6, 53, 75, 'M32 65L54 43 76 65 54 90Z'],
-      [4, 54, 57, 'M32 65L54 43 76 65Z'],
-      [6, 304, 48, 'M275 52L304 21 332 52 304 85Z'],
-      [4, 304, 65, 'M275 52H332L304 85Z'],
-      [3, 109, 71, 'M93 107L91 61Q91 48 104 56L151 91Z'],
-      [3, 248, 71, 'M209 91L254 57Q265 48 266 62L266 109Z'],
-      [2, 180, 118, 'M88 115C102 89 128 90 180 90S260 88 274 116C289 144 304 203 280 219 256 238 229 211 215 198H145C131 211 104 238 80 219 56 203 73 144 88 115Z'],
-      [3, 178, 191, 'M72 194C92 212 124 199 141 182H219C237 199 270 212 288 194 287 220 272 233 252 224 238 218 223 206 215 198H145C137 206 122 218 108 224 88 233 73 220 72 194Z'],
-      [7, 117, 150, 'M110 128H124V143H139V157H124V172H110V157H95V143H110Z'],
-      [4, 241, 130, 'M231 130a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z'],
-      [5, 258, 151, 'M248 151a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z'],
-      [4, 240, 171, 'M230 171a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z'],
-      [6, 221, 150, 'M211 150a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z'],
-      [5, 53, 230, 'M29 208H77Q85 208 85 216V244Q85 252 77 252H29Q21 252 21 244V216Q21 208 29 208Z', '2048'],
-      [4, 299, 237, 'M288 227H326V241H312V255H288Z'],
-      [7, 179, 155, 'M162 145L161 135 171 142H187L197 135 196 146C200 161 191 168 179 168 167 168 158 161 162 145Z']
-    ],
-    lines: 'M167 223l0 13m-7-6h14m-12-7 10 13m0-13-10 13'
-  }
-};
-
 var COLORING_PICTURES = Object.create(null);
 var COLORING_EARLIER = new Set();
 var COLORING_REPLACEMENTS = new Map();
-var COLORING_GROUPS = new Map(), coloringReady = false, coloringLoading;
+var COLORING_GROUPS = new Map(), coloringReady = false, coloringOffline = false, coloringLoading = null;
+function coloringCount(picture) { return picture.regions ? picture.regions.length : picture.count || 0; }
+function coloringCategory(name) { return COLORING_CATEGORIES[name] || { ru: name, en: name }; }
 function prepareColoringCatalog(catalog) {
-  catalog.forEach(function (item) {
-    COLORING_PICTURES[item[0]] = {
-      category: item[1], title: item[2], colors: item[3], regions: item[4], credit: item[5],
-      viewBox: item[5] ? '0 0 ' + item[5].viewBox.join(' ') : '0 0 360 280',
-      collection: item[6]
+  Object.keys(COLORING_PICTURES).forEach(function (name) { delete COLORING_PICTURES[name]; });
+  COLORING_EARLIER.clear(); COLORING_REPLACEMENTS.clear(); COLORING_GROUPS.clear();
+  (catalog && Array.isArray(catalog.pictures) ? catalog.pictures : []).forEach(function (item) {
+    if (!item || !/^museum-[a-z0-9-]+$/.test(item.id) || !item.author ||
+        !/^pictures\/museum-[a-z0-9-]+\.json$/.test(item.data) ||
+        !/^previews\/museum-[a-z0-9-]+\.webp$/.test(item.preview) ||
+        !/^https:\/\/(?:www\.nga\.gov|api\.nga\.gov|www\.metmuseum\.org|www\.artgallery\.nsw\.gov\.au)\//.test(item.source)) return;
+    COLORING_PICTURES[item.id] = {
+      id: item.id, category: item.category, title: item.title, count: item.regionCount, colors: null, regions: null,
+      credit: item.author ? { artist: item.author, year: item.year, museum: item.museum, url: item.source } : null,
+      viewBox: '0 0 360 280', collection: item.collection || null, data: item.data, preview: item.preview
     };
-    if (item[5] && item[5].replaces) {
-      COLORING_EARLIER.add(item[5].replaces);
-      COLORING_REPLACEMENTS.set(item[5].replaces, item[0]);
+    if (item.replaces) {
+      COLORING_EARLIER.add(item.replaces);
+      COLORING_REPLACEMENTS.set(item.replaces, item.id);
     }
   });
-  Object.keys(COLORING_TRIAL_PICTURES).forEach(function (key) {
-    var picture = COLORING_TRIAL_PICTURES[key];
-    picture.category = 'trial';
-    picture.viewBox = '0 0 360 280';
-    COLORING_PICTURES[key] = picture;
-  });
-
   Object.keys(COLORING_PICTURES).forEach(function (name) {
     var collection = COLORING_PICTURES[name].collection;
     var family = collection ? collection.family : COLORING_REPLACEMENTS.get(name) || name;
@@ -3000,28 +3132,35 @@ function prepareColoringCatalog(catalog) {
   });
   coloringReady = true;
 }
+function loadColoringPicture(picture) {
+  if (picture.regions) return Promise.resolve(picture);
+  if (!picture.loading) {
+    picture.loading = loadColoringFile(picture.data).then(function (item) {
+      if (!validColoringArtwork(item, picture.id, picture.count) || !item[5]) throw new Error('Invalid artwork');
+      picture.colors = item[3]; picture.regions = item[4];
+      if (item[5]) { picture.credit = Object.assign({}, item[5], { url: picture.credit.url }); picture.viewBox = '0 0 ' + item[5].viewBox.join(' '); }
+      return picture;
+    }).finally(function () { picture.loading = null; });
+  }
+  return picture.loading;
+}
 
 function openColoring(ctx) {
-  if (coloringReady) { mountColoring(ctx); return; }
+  if (coloringReady && !coloringOffline) { mountColoring(ctx); return; }
   if (!coloringLoading) {
-    var catalog = loadColoringCatalog();
-    if (Array.isArray(catalog)) {
-      prepareColoringCatalog(catalog);
-      mountColoring(ctx);
-      return;
-    }
-    coloringLoading = catalog.then(prepareColoringCatalog).catch(function (error) {
-      coloringLoading = null;
-      throw error;
-    });
+    coloringLoading = loadColoringCatalog().then(function (catalog) {
+      coloringOffline = false; prepareColoringCatalog(catalog);
+    }, function () {
+      coloringOffline = true; prepareColoringCatalog(null);
+    }).then(function () { coloringLoading = null; });
   }
   var status = el('div', 'pg-center pg-color-loading', L('coloringLoading'));
   status.setAttribute('role', 'status');
   ctx.body.appendChild(status);
   coloringLoading.then(function () {
-    if (ctx.alive()) { status.remove(); mountColoring(ctx); }
-  }, function () {
-    if (ctx.alive()) status.textContent = L('coloringLoadError');
+    if (!ctx.alive()) return;
+    status.remove(); mountColoring(ctx);
+
   });
 }
 
@@ -3031,8 +3170,10 @@ var COLORING_CATEGORIES = {
   animals: { ru: 'Животные', en: 'Animals' },
   abstract: { ru: 'Современное искусство', en: 'Modern Art' },
   city: { ru: 'Города', en: 'Cities' },
-  space: { ru: 'Космос', en: 'Space' },
-  trial: { ru: 'Пробные', en: 'Trial Pictures' }
+  space: { ru: 'Ночное небо', en: 'Night Sky' },
+  portraits: { ru: 'Портреты', en: 'Portraits' },
+  still: { ru: 'Натюрморты', en: 'Still Life' },
+  scenes: { ru: 'Сюжеты', en: 'Scenes' }
 };
 
 function coloringPreview(picture) {
@@ -3113,8 +3254,10 @@ function mountColoring(ctx) {
   var allCategories = el('option', '', L('coloringAllCategories'));
   allCategories.value = '';
   categories.appendChild(allCategories);
+  var available = new Set(Object.values(COLORING_PICTURES).map(function (item) { return item.category; }));
   Object.keys(COLORING_CATEGORIES).forEach(function (name) {
-    var option = el('option', '', tr(COLORING_CATEGORIES[name]));
+    if (!available.has(name)) return;
+    var option = el('option', '', tr(coloringCategory(name)));
     option.value = name;
     categories.appendChild(option);
   });
@@ -3124,19 +3267,15 @@ function mountColoring(ctx) {
 
   function loadThumb(thumb) {
     var picture = COLORING_PICTURES[thumb.dataset.thumb];
-    if (platform !== 'st' || typeof pwin.URL.createObjectURL !== 'function') {
-      thumb.innerHTML = coloringPreview(picture);
-      return;
-    }
-    if (!picture.previewUrl) {
-      picture.previewUrl = pwin.URL.createObjectURL(new Blob([coloringPreview(picture)], { type: 'image/svg+xml' }));
-      offs.push(function () { pwin.URL.revokeObjectURL(picture.previewUrl); });
-    }
-    var img = el('img');
+    if (!picture.preview) { thumb.innerHTML = coloringPreview(picture); return; }
+    var img = el('img'), base = 0;
     img.alt = '';
     img.decoding = 'async';
-    img.onerror = function () { if (img.parentNode === thumb) thumb.innerHTML = coloringPreview(picture); };
-    img.src = picture.previewUrl;
+    img.onerror = function () {
+      if (++base < COLORING_BASES.length) img.src = COLORING_BASES[base] + picture.preview;
+      else if (picture.regions && img.parentNode === thumb) thumb.innerHTML = coloringPreview(picture);
+    };
+    img.src = COLORING_BASES[0] + picture.preview;
     thumb.appendChild(img);
   }
   var observer = pwin.IntersectionObserver ? new pwin.IntersectionObserver(function (entries) {
@@ -3164,7 +3303,7 @@ function mountColoring(ctx) {
       var primary = COLORING_PICTURES[group.primary];
       if (category && primary.category !== category) return;
       var versions = group.variants.map(function (name) {
-        var count = COLORING_PICTURES[name].regions.length;
+        var count = coloringCount(COLORING_PICTURES[name]);
         return { name: name, progress: savedRegions(name, count).size, count: count };
       });
       var main = versions.find(function (version) { return version.name === group.primary; });
@@ -3220,7 +3359,7 @@ function mountColoring(ctx) {
       }
       if (!grids[item.category]) {
         var section = el('section', 'pg-color-section');
-        if (!category) section.appendChild(el('h3', '', tr(COLORING_CATEGORIES[item.category])));
+        if (!category) section.appendChild(el('h3', '', tr(coloringCategory(item.category))));
         grids[item.category] = el('div', 'pg-color-grid');
         section.appendChild(grids[item.category]);
         cards.appendChild(section);
@@ -3229,11 +3368,12 @@ function mountColoring(ctx) {
       if (observer) observer.observe(thumb);
       else loadThumb(thumb);
     });
-    if (!cards.childElementCount) cards.appendChild(el('p', 'pg-color-empty', L('coloringEmpty')));
+    if (!cards.childElementCount) cards.appendChild(el('p', 'pg-color-empty', L(coloringOffline ? 'coloringOffline' : 'coloringEmpty')));
     gallery.scrollTop = galleryScroll;
   }
 
   function showGallery() {
+    pictureToken++; pictureLoading.hidden = true;
     cancelView();
     wrap.hidden = true;
     gallery.hidden = false;
@@ -3387,7 +3527,25 @@ function mountColoring(ctx) {
     updateRegion(hinted);
   }
 
+  var pictureToken = 0, pictureLoading = el('div', 'pg-center pg-color-loading pg-color-wait');
+  pictureLoading.hidden = true;
+  pictureLoading.setAttribute('role', 'status');
+  ctx.body.appendChild(pictureLoading);
   function openPicture(name) {
+    var item = COLORING_PICTURES[name], token = ++pictureToken;
+    if (!item) return;
+    if (item.regions) { pictureLoading.hidden = true; showPicture(name); return; }
+    pictureLoading.textContent = L('coloringPictureLoading');
+    pictureLoading.hidden = false;
+    loadColoringPicture(item).then(function () {
+      if (!ctx.alive() || token !== pictureToken) return;
+      pictureLoading.hidden = true; showPicture(name);
+    }, function () {
+      if (!ctx.alive() || token !== pictureToken) return;
+      pictureLoading.hidden = true; ctx.toast(L('coloringPictureError'));
+    });
+  }
+  function showPicture(name) {
     cancelView();
     if (observer) observer.disconnect();
     gallery.hidden = true;
@@ -3865,6 +4023,7 @@ reg({
       if (alive && !paused) raf = requestAnimationFrame(loop);
     }
     ctx.onLeave(function () { if (raf) cancelAnimationFrame(raf); });
+    ctx.onHide(function () { if (alive && !paused) { paused = true; stats(); } });
     function render() {
       var W = S * N, st = ST(), neon = TH() === 'neon';
       g.clearRect(0, 0, W, W);
@@ -4036,7 +4195,7 @@ reg({
       if (!mjFree(MJ_POS, alive, k)) { els[k].classList.remove('no'); void els[k].offsetWidth; els[k].classList.add('no'); return; }
       if (sel < 0 || sel === k) { sel = sel === k ? -1 : k; vib(5); draw(); return; }
       if (faces[sel] !== faces[k]) { sel = k; draw(); return; }
-      if (!started) { started = true; t0 = Date.now(); }
+      if (!started) { started = true; t0 = ctx.now(); }
       var a = sel, b = k; hist.push([a, b]); sel = -1; vib(15);
       [a, b].forEach(function (x) { els[x].animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(1.2)', opacity: 0 }], { duration: 220 }); });
       setTimeout(function () {
@@ -4069,10 +4228,10 @@ reg({
       { ic: ico('<path d="M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3"/><path d="M18 4l2 3-2 3M18 14l2 3-2 3"/>'), fn: reshuffle },
       { ic: IC.restart, fn: function () { ctx.modal({ title: L('newGameQ'), buttons: [{ label: L('newGame'), primary: true, fn: deal }, { label: L('cancel') }] }); } }
     ]);
-    ctx.every(function () { if (started && !done) { secs = (Date.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 1000);
+    ctx.every(function () { if (started && !done) { secs = (ctx.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 1000);
     ctx.onResize(layout);
     var sv = ctx.load();
-    if (sv && sv.f) { faces = sv.f; alive = sv.a; secs = sv.t || 0; started = secs > 0; t0 = Date.now() - secs * 1000; layout(); }
+    if (sv && sv.f) { faces = sv.f; alive = sv.a; secs = sv.t || 0; started = secs > 0; t0 = ctx.now() - secs * 1000; layout(); }
     else { layout(); deal(); }
   }
 });
@@ -4178,7 +4337,7 @@ reg({
     function snap() { return { P: JSON.parse(JSON.stringify(P)), up: C.map(function (c) { return c.up ? 1 : 0; }), m: moves }; }
     function restore(s) { P = JSON.parse(JSON.stringify(s.P)); s.up.forEach(function (u, i) { C[i].up = !!u; }); moves = s.m; }
     function persist() { if (won) return; var s = snap(); s.d = draw; s.t = secs; ctx.save(s); }
-    function begin() { if (!started) { started = true; t0 = Date.now() - secs * 1000; } }
+    function begin() { if (!started) { started = true; t0 = ctx.now() - secs * 1000; } }
     function after() {
       moves++; begin();
       for (var t = 0; t < 7; t++) { var tp = top('t' + t); if (tp && !tp.up) tp.up = true; }
@@ -4352,14 +4511,14 @@ reg({
       { id: 'u', ic: IC.undo, fn: undo },
       { ic: IC.cards, fn: newGame }
     ]);
-    ctx.every(function () { if (started && !won) { secs = (Date.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
+    ctx.every(function () { if (started && !won) { secs = (ctx.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
     ctx.onResize(layout);
 
     var sv = ctx.load();
     KEYS.forEach(function (k) { P[k] = []; });
     layout();
     if (sv && sv.P) {
-      draw = sv.d || 1; restore(sv); secs = sv.t || 0; started = moves > 0; if (started) t0 = Date.now() - secs * 1000;
+      draw = sv.d || 1; restore(sv); secs = sv.t || 0; started = moves > 0; if (started) t0 = ctx.now() - secs * 1000;
       render(); stats(); tools.u.disabled = true;
     } else { draw = DB.set.klDraw || 1; deal(draw); }
   }
@@ -4441,7 +4600,7 @@ reg({
       return true;
     }
     function canPut(c, i) { var p = T[i]; if (!p.length) return true; var tp = C[p[p.length - 1]]; return tp.up && tp.r === c.r + 1; }
-    function begin() { if (!started) { started = true; t0 = Date.now() - secs * 1000; } }
+    function begin() { if (!started) { started = true; t0 = ctx.now() - secs * 1000; } }
     function collect() {
       // собранная масть K..A сверху стопки уходит в «дом»
       for (var i = 0; i < 10; i++) {
@@ -4553,14 +4712,14 @@ reg({
       { id: 'u', ic: IC.undo, fn: undo },
       { ic: IC.cards, fn: function () { ctx.modal({ title: L('newGame'), buttons: suitButtons().concat([{ label: L('cancel') }]) }); } }
     ]);
-    ctx.every(function () { if (started && !won) { secs = (Date.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
+    ctx.every(function () { if (started && !won) { secs = (ctx.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
     ctx.onResize(layout);
 
     var sv = ctx.load();
     if (sv && sv.T && sv.ids) {
       suits = sv.su; buildCards();
       sv.ids.forEach(function (p, i) { C[i].s = p[0]; C[i].r = p[1]; C[i].el.innerHTML = cardFace(p[0], p[1]); C[i].el.classList.toggle('red', p[0] === 1 || p[0] === 2); });
-      restore(sv); secs = sv.t || 0; started = moves > 0; if (started) t0 = Date.now() - secs * 1000;
+      restore(sv); secs = sv.t || 0; started = moves > 0; if (started) t0 = ctx.now() - secs * 1000;
       layout(); stats(); tools.u.disabled = true;
     } else { T = []; for (var q = 0; q < 10; q++) T.push([]); layout(); stats(); ctx.modal({ title: L('spTitle'), text: L('spText'), lock: true, buttons: suitButtons() }); }
   }
@@ -4620,7 +4779,7 @@ reg({
     }
     function canF(c, f) { var t = top('f' + f); return t ? t.s === c.s && c.r === t.r + 1 : c.r === 1; }
     function canT(c, t) { var tp = top('t' + t); return !tp || (red(tp) !== red(c) && c.r === tp.r - 1); }
-    function begin() { if (!started) { started = true; t0 = Date.now() - secs * 1000; } }
+    function begin() { if (!started) { started = true; t0 = ctx.now() - secs * 1000; } }
     function after() {
       moves++; begin(); autoHome();
       render(); stats(); persist(); tools.u.disabled = !undoStack.length;
@@ -4728,14 +4887,14 @@ reg({
     ctx.ptr(K, 'pointerup', function () { end(false); });
     ctx.ptr(K, 'pointercancel', function () { end(true); });
     var tools = ctx.tools([{ id: 'u', ic: IC.undo, fn: undo }, { ic: IC.cards, fn: function () { ctx.modal({ title: L('newGameQ'), buttons: [{ label: L('newGame'), primary: true, fn: deal }, { label: L('cancel') }] }); } }]);
-    ctx.every(function () { if (started && !won) { secs = (Date.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
+    ctx.every(function () { if (started && !won) { secs = (ctx.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
     ctx.onResize(layout);
     KEYS.forEach(function (k) { P[k] = []; });
     layout();
     var sv = ctx.load();
     if (sv && sv.P && sv.ids) {
       sv.ids.forEach(function (p, i) { C[i].s = p[0]; C[i].r = p[1]; C[i].el.innerHTML = cardFace(p[0], p[1]); C[i].el.classList.toggle('red', p[0] === 1 || p[0] === 2); });
-      P = sv.P; moves = sv.m; secs = sv.t || 0; started = moves > 0; t0 = Date.now() - secs * 1000; render(); stats(); tools.u.disabled = true;
+      P = sv.P; moves = sv.m; secs = sv.t || 0; started = moves > 0; t0 = ctx.now() - secs * 1000; render(); stats(); tools.u.disabled = true;
     } else deal();
   }
 });
@@ -4806,7 +4965,7 @@ reg({
       undoStack.push(snap()); if (undoStack.length > 200) undoStack.shift();
       ids.forEach(function (id) { var k = pyr.indexOf(id); if (k >= 0) pyr[k] = -1; var w = waste.indexOf(id); if (w >= 0) waste.splice(w, 1); gone.push(id); C[id].el.animate([{ transform: C[id].el.style.transform + ' scale(1)', opacity: 1 }, { transform: C[id].el.style.transform + ' scale(1.25)', opacity: 0 }], { duration: 260 }); });
       sel = -1; moves++; vib(15);
-      if (!started) { started = true; t0 = Date.now(); }
+      if (!started) { started = true; t0 = ctx.now(); }
       setTimeout(function () { if (ctx.alive()) { render(); if (pyr.every(function (x) { return x < 0; })) winGame(); } }, 230);
       stats(); persist(); tools.u.disabled = false;
     }
@@ -4827,7 +4986,7 @@ reg({
       if (stock.length) { waste.push(stock.pop()); }
       else if (passes < 3 && waste.length) { stock = waste.reverse(); waste = []; passes++; }
       else { undoStack.pop(); return; }
-      sel = -1; moves++; if (!started) { started = true; t0 = Date.now(); }
+      sel = -1; moves++; if (!started) { started = true; t0 = ctx.now(); }
       render(); stats(); persist(); tools.u.disabled = false;
       if (!stock.length && passes >= 3 && !anyPair()) setTimeout(stuck, 400);
     }
@@ -4863,13 +5022,13 @@ reg({
       { ic: IC.cards, fn: function () { ctx.modal({ title: L('newGameQ'), buttons: [{ label: L('newGame'), primary: true, fn: deal }, { label: L('cancel') }] }); } }
     ]);
     tools.u.onclick = function () { if (!undoStack.length) return; restore(undoStack.pop()); sel = -1; render(); stats(); persist(); tools.u.disabled = !undoStack.length; };
-    ctx.every(function () { if (started && !won) { secs = (Date.now() - t0) / 1000 | 0; stats(); } }, 500);
+    ctx.every(function () { if (started && !won) { secs = (ctx.now() - t0) / 1000 | 0; stats(); } }, 500);
     ctx.onResize(layout);
     var sv = ctx.load();
     layout();
     if (sv && sv.p && sv.ids) {
       sv.ids.forEach(function (p, i) { C[i].s = p[0]; C[i].r = p[1]; C[i].el.innerHTML = cardFace(p[0], p[1]); C[i].el.classList.toggle('red', p[0] === 1 || p[0] === 2); });
-      restore(sv); secs = sv.t || 0; started = moves > 0; t0 = Date.now() - secs * 1000; render(); stats(); tools.u.disabled = true;
+      restore(sv); secs = sv.t || 0; started = moves > 0; t0 = ctx.now() - secs * 1000; render(); stats(); tools.u.disabled = true;
     } else deal();
   }
 });
@@ -5809,7 +5968,7 @@ reg({
     function start(l) {
       lv = l || lv; DB.set.suLv = lv; saveDB();
       var g = suGenerate(LV[lv]);
-      puz = g.puz; sol = g.sol; cur = puz.slice(); notes = new Array(81).fill(0); sel = -1; mistakes = 0; secs = 0; t0 = Date.now(); done = false; hist = [];
+      puz = g.puz; sol = g.sol; cur = puz.slice(); notes = new Array(81).fill(0); sel = -1; mistakes = 0; secs = 0; t0 = ctx.now(); done = false; hist = [];
       draw(); stats(); persist();
     }
     function setVal(n) {
@@ -5868,11 +6027,11 @@ reg({
       else if (sel >= 0 && e.key.indexOf('Arrow') === 0) { var d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[e.key]; sel = (sel + d + 81) % 81; draw(); e.preventDefault(); }
     });
     ctx.tools([{ ic: IC.level, fn: function () { ctx.modal({ title: L('newGame'), buttons: lvButtons().concat([{ label: L('cancel') }]) }); } }]);
-    ctx.every(function () { if (!done && puz.length) { secs = (Date.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
+    ctx.every(function () { if (!done && puz.length) { secs = (ctx.now() - t0) / 1000 | 0; stats(); if (secs % 5 === 0) persist(); } }, 500);
     ctx.onResize(layout);
     layout();
     var sv = ctx.load();
-    if (sv && sv.puz) { lv = sv.lv; puz = sv.puz; sol = sv.sol; cur = sv.cur; notes = sv.notes; mistakes = sv.m; secs = sv.t || 0; t0 = Date.now() - secs * 1000; draw(); stats(); }
+    if (sv && sv.puz) { lv = sv.lv; puz = sv.puz; sol = sv.sol; cur = sv.cur; notes = sv.notes; mistakes = sv.m; secs = sv.t || 0; t0 = ctx.now() - secs * 1000; draw(); stats(); }
     else { done = true; puz = new Array(81).fill(0); sol = puz.slice(); cur = puz.slice(); notes = puz.slice(); draw(); stats(); ctx.modal({ title: L('suTitle'), lock: true, buttons: lvButtons() }); }
   }
 });
@@ -6065,7 +6224,7 @@ reg({
     }
     function flip(i) {
       var c = cards[i]; if (lock || done || c.up || c.got) return;
-      if (!started) { started = true; t0 = Date.now(); }
+      if (!started) { started = true; t0 = ctx.now(); }
       c.up = true; c.el.classList.remove('dn'); open.push(c); vib(6);
       if (open.length < 2) return;
       moves++; lock = true;
@@ -6090,13 +6249,13 @@ reg({
     }
     K.addEventListener('click', function (e) { var c = e.target.closest('.pg-mm'); if (c) flip(+c.dataset.i); });
     ctx.tools([{ ic: IC.level, fn: function () { ctx.modal({ title: L('newGame'), buttons: lvButtons().concat([{ label: L('cancel') }]) }); } }]);
-    ctx.every(function () { if (started && !done) { secs = (Date.now() - t0) / 1000 | 0; stats(); } }, 500);
+    ctx.every(function () { if (started && !done) { secs = (ctx.now() - t0) / 1000 | 0; stats(); } }, 500);
     ctx.onResize(layout);
     var sv = ctx.load();
     if (sv && sv.ic) {
       lv = sv.lv; cols = LV[lv][0]; rows = LV[lv][1]; build(sv.ic);
       cards.forEach(function (c, i) { if (sv.got[i]) { c.got = c.up = true; c.el.classList.remove('dn'); c.el.classList.add('got'); found += .5; } });
-      moves = sv.m; secs = sv.t || 0; started = moves > 0; t0 = Date.now() - secs * 1000; stats();
+      moves = sv.m; secs = sv.t || 0; started = moves > 0; t0 = ctx.now() - secs * 1000; stats();
     } else { cols = LV[lv][0]; rows = LV[lv][1]; start(lv); }
   }
 });
@@ -6147,7 +6306,7 @@ reg({
       for (var i = 0; i < W * H; i++) if (!ban.has(i)) pool.push(i);
       shuffleArr(pool).slice(0, M).forEach(function (i) { cells[i].m = true; });
       cells.forEach(function (c, i) { c.n = nb(i).filter(function (j) { return cells[j].m; }).length; });
-      started = true; t0 = Date.now();
+      started = true; t0 = ctx.now();
     }
     function draw(i, delay) {
       var c = cells[i], e = c.el;
@@ -6244,7 +6403,7 @@ reg({
       { ic: IC.level, fn: pickLevel },
       { ic: IC.restart, fn: function () { start(); } }
     ]);
-    ctx.every(function () { if (started && !over) { secs = (Date.now() - t0) / 1000 | 0; stats(); } }, 500);
+    ctx.every(function () { if (started && !over) { secs = (ctx.now() - t0) / 1000 | 0; stats(); } }, 500);
     ctx.onResize(layout);
     start();
   }

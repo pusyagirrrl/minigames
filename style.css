@@ -609,3 +609,34 @@ background:var(--bg);display:flex;flex-direction:column;border-radius:24px;borde
 .pg-btn.pg-btn-ic{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .pg-btn.pg-btn-ic[hidden]{display:none}
 .pg-btn-ic svg{width:1.15em;height:1.15em;flex:none}
+
+/* 1.11.0: кнопки окна внизу; на телефоне окно двигается за полоску и уменьшается за уголок */
+.pg-top{min-height:44px;padding:8px 14px 4px}
+.pg-grab{display:none}
+#pg-root:not(.pg-desktop) .pg-grab{display:flex;align-items:center;justify-content:center;height:18px;margin-bottom:-8px;flex:none;cursor:grab;touch-action:none}
+.pg-grab i{width:42px;height:5px;border-radius:3px;background:var(--mu);opacity:.45;transition:opacity .15s,width .15s}
+#pg-root.pg-win-drag .pg-grab i{opacity:.9;width:52px}
+#pg-root:not(.pg-desktop) .pg-top{touch-action:none}
+.pg-bar{display:flex;align-items:center;gap:6px;padding:7px 12px 10px;flex:none;border-top:1px solid var(--ln);overflow-x:auto;scrollbar-width:none}
+.pg-bar::-webkit-scrollbar{display:none}
+.pg-bar-gap{flex:1}
+.pg-window-actions{display:flex;gap:6px}
+.pg-window-actions .pg-font{display:none}
+.pg-desktop .pg-window-actions .pg-font{display:grid}
+.pg-desktop:not(.pg-expanded) .pg-bar{padding-right:30px}
+#pg-root:not(.pg-desktop) .pg-bar{padding-right:38px}
+#pg-root:not(.pg-desktop) .pg-resize-grip{display:block;position:absolute;right:0;bottom:0;z-index:2;width:34px;height:34px;padding:0;border:0;background:transparent;cursor:nwse-resize;touch-action:none}
+#pg-root:not(.pg-desktop) .pg-resize-grip::after{right:8px;bottom:8px;width:12px;height:12px;border-right-width:2.5px;border-bottom-width:2.5px;border-bottom-right-radius:5px;opacity:.65}
+.pg-toast{bottom:calc(var(--pg-bottom) + 80px)}
+#pg-root.pg-free{background:transparent;pointer-events:none}
+#pg-root.pg-free .pg-scr{top:var(--pg-fy);left:var(--pg-fx);width:var(--pg-fw);height:var(--pg-fh);bottom:auto;right:auto;margin:0;pointer-events:auto;box-shadow:0 14px 44px rgba(0,0,0,.38)}
+#pg-root.pg-free .pg-modal{top:var(--pg-fy);left:var(--pg-fx);width:var(--pg-fw);height:var(--pg-fh);right:auto;bottom:auto;border-radius:24px;padding:12px}
+#pg-root.pg-free .pg-modal.on{pointer-events:auto}
+#pg-root.pg-free .pg-toast{top:calc(var(--pg-fy) + var(--pg-fh) - 104px);bottom:auto;max-width:calc(var(--pg-fw) - 24px)}
+#pg-root.pg-win-drag .pg-scr{animation:none}
+.pg-color-wait{position:absolute;inset:0;z-index:4;background:var(--bg)}
+.pg-color-wait[hidden]{display:none}
+
+/* 1.11.0: крестик в игре прячет окно, не закрывая партию */
+.pg-x{display:none}
+#pg-root.pg-ingame .pg-window-actions .pg-x{display:grid}
