@@ -1,9 +1,9 @@
-// PUSYA GAMES 1.11.2
+// PUSYA GAMES 1.11.3
 (function (platform) {
 'use strict';
 // ── core.js ──
 // PUSYA GAMES v1.0 — ядро: окно, меню игр, хранилище, окна-диалоги.
-var VERSION = '1.11.2';
+var VERSION = '1.11.3';
 
 // Окно живёт в документе фрагмента. При повторном монтировании старая копия
 // снимает свои обработчики и удаляет свой корень.
@@ -49,15 +49,23 @@ function shuffleArr(a) { for (var i = a.length - 1; i > 0; i--) { var j = rnd(i 
 function fmtTime(s) { s = Math.max(0, s | 0); var m = s / 60 | 0; s %= 60; return m + ':' + (s < 10 ? '0' : '') + s; }
 
 // ── язык ──
-var LANG = (function () {
-  try { var l = (pwin.navigator.language || 'ru').toLowerCase(); return /^(ru|uk|be|kk)/.test(l) ? 'ru' : 'en'; } catch (e) { return 'ru'; }
-})();
+function languageOf(pref) {
+  if (['ru', 'en', 'zh-CN'].indexOf(pref) >= 0) return pref;
+  var host = '';
+  try {
+    if (platform === 'tavo' && typeof tavo !== 'undefined') host = tavo.plugin.i18n.locale;
+    if (platform === 'st') host = pdoc.documentElement.lang;
+  } catch (e) {}
+  host = host || pwin.navigator.language || 'en';
+  return /^zh/i.test(host) ? 'zh-CN' : /^(ru|uk|be|kk)/i.test(host) ? 'ru' : 'en';
+}
+var LANG = languageOf('auto');
 function L(k, vars) {
   var s = (STR[LANG] && STR[LANG][k]) || STR.ru[k] || k;
   if (vars) for (var v in vars) s = s.split('{' + v + '}').join(vars[v]);
   return s;
 }
-function tr(o) { return typeof o === 'string' ? o : (o[LANG] || o.ru); }
+function tr(o) { return typeof o === 'string' ? o : (o[LANG] || (LANG === 'zh-CN' && Object.prototype.hasOwnProperty.call(ZH_NAMES, o.en) && ZH_NAMES[o.en]) || o.en || o.ru); }
 
 // ── хранилище: localStorage сразу, файл Tavo (общий для всех чатов) — копией ──
 var LS_KEY = platform === 'st' ? 'pusya_games_st_v1' : 'pusya_games_v1', FILE_KEY = 'pusya_games.json';
@@ -79,6 +87,7 @@ function mergeDB(o) {
   DB.best = o.best || {};
   DB.saves = o.saves || {};
   DB.set = Object.assign({ skin: 'neon', vib: true, theme: 'light', styles: {} }, o.set || {});
+  LANG = languageOf(DB.set.lang);
   migrateStyle();
 }
 function hasFile(n) { try { return platform === 'tavo' && typeof tavo !== 'undefined' && tavo && tavo.file && typeof tavo.file[n] === 'function'; } catch (e) { return false; } }
@@ -183,6 +192,7 @@ function setTools(list) {
 }
 function back() { if (cur) { leaveGame(); hub(); } else close(); }
 function open() {
+  if (!cur) LANG = languageOf(DB.set.lang);
   if (!root || !root.isConnected) build();
   if (root.classList.contains('on')) return;
   root.classList.add('on'); refreshGameWindow();
@@ -269,7 +279,7 @@ function hub() {
   cur = null;
   backBtn.innerHTML = IC.close;
   setTitle('PUSYA <i>GAMES</i> <small style="font-size:11px;font-weight:500;letter-spacing:0;text-shadow:none;color:var(--mu)">v' + VERSION + '</small>', true, null);
-  setTools([{ ic: IC.gear, fn: settings }]);
+  setTools([{ ic: IC.gear, title: L('settings'), fn: settings }]);
   statsEl.innerHTML = '';
   bodyEl.innerHTML = '';
   var h = el('div', 'pg-hub');
@@ -286,7 +296,10 @@ function hub() {
 function settings() {
   var skins = [['classic', L('styleClassic')], ['faces', L('styleFaces')], ['neon', L('styleNeon')]];
   var themes = [['light', L('themeLight'), 'background:linear-gradient(135deg,#fff 50%,#ff4f9a 50%)'], ['dark', L('themeDark'), 'background:linear-gradient(135deg,#221e29 50%,#ff6aa8 50%)'], ['neon', L('themeNeon'), 'background:#0b0812;box-shadow:inset 0 0 0 2px #ff6ad5,0 0 8px #ff6ad5']];
-  var html = '<div class="pg-opt"><div class="lb">' + L('theme') + '</div><div class="pg-seg" data-k="theme">' +
+  var languages = [['auto', L('autoLanguage')], ['ru', 'Русский'], ['en', 'English'], ['zh-CN', '中文']];
+  var html = '<div class="pg-opt"><div class="lb">' + L('language') + '</div><div class="pg-seg" data-k="lang">' +
+    languages.map(function (v) { return '<button type="button" data-v="' + v[0] + '" class="' + ((DB.set.lang || 'auto') === v[0] ? 'on' : '') + '">' + v[1] + '</button>'; }).join('') +
+    '</div><div class="lb">' + L('theme') + '</div><div class="pg-seg" data-k="theme">' +
     themes.map(function (s) { return '<button data-v="' + s[0] + '" class="' + (TH() === s[0] ? 'on' : '') + '"><span class="sw" style="' + s[2] + '"></span>' + s[1] + '</button>'; }).join('') +
     '</div><div class="lb">' + L('style') + '</div><div class="pg-seg sty" data-k="style">' +
     skins.map(function (s) { return '<button data-v="' + s[0] + '" class="' + (STYLE_DEF() === s[0] ? 'on' : '') + (s[0] === 'neon' ? ' dk' : '') + '">' + styleIcon(s[0]) + s[1] + '</button>'; }).join('') +
@@ -303,6 +316,7 @@ function settings() {
       var b = e.target.closest('button'); if (!b) return;
       seg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
       var k = seg.dataset.k; DB.set[k] = (k === 'vib' || k === 'dock') ? b.dataset.v === '1' : b.dataset.v; saveDB();
+      if (k === 'lang') { LANG = languageOf(DB.set.lang); refreshGameWindow(); hub(); settings(); return; }
       if (k === 'vib' && DB.set.vib) vib(20);
       if (k === 'theme') { applyTheme(); hub(); }
       if (k === 'style') hub();
@@ -650,6 +664,14 @@ function setupGameWindow() {
     root.style.setProperty('--pg-text-scale', desktop() && [1, 1.15, 1.3].indexOf(scale) >= 0 ? scale : 1);
     var big = desktop() ? full : !isFree();
     expand.innerHTML = big ? IC.shrink : IC.expand;
+    root.lang = LANG;
+    var closeButton = root.querySelector('.pg-x');
+    closeButton.title = L('closeKeep');
+    closeButton.setAttribute('aria-label', closeButton.title);
+    font.title = L('textSize');
+    font.setAttribute('aria-label', font.title);
+    grip.title = L('resizeWindow');
+    grip.setAttribute('aria-label', grip.title);
     expand.title = desktop() ? L(full ? 'compactWindow' : 'expandWindow') : L(big ? 'shrinkWindow' : 'growWindow');
     expand.setAttribute('aria-label', expand.title);
     expand.setAttribute('aria-pressed', String(desktop() && full));
@@ -667,10 +689,7 @@ function setupGameWindow() {
     applyWindow();
     saveDB();
   };
-  font.title = L('textSize');
-  font.setAttribute('aria-label', font.title);
-  grip.title = L('resizeWindow');
-  grip.setAttribute('aria-label', grip.title);
+
   font.onclick = function () {
     modal({
       title: L('textSize'),
@@ -1362,6 +1381,9 @@ var STR = {
   }
 };
 
+STR.ru.language = 'Язык'; STR.ru.autoLanguage = 'Авто';
+STR.en.language = 'Language'; STR.en.autoLanguage = 'Auto';
+
 // ── help.js ──
 // «Как играть»: строка — абзац. Показывается при первом запуске игры и по нажатию на название.
 var HELP = {
@@ -1442,6 +1464,572 @@ function helpHTML(id) {
   var t = (HELP[LANG] && HELP[LANG][id]) || HELP.ru[id] || '';
   return '<div class="pg-help">' + t.split('\n').map(function (p) { return '<p>' + p + '</p>'; }).join('') + '</div>';
 }
+
+// ── zh-CN.js ──
+STR['zh-CN'] = {
+  "coloringProgress": "已上色",
+  "coloringDone": "作品完成！",
+  "coloringZoomIn": "放大画面",
+  "coloringZoomOut": "缩小画面",
+  "coloringZoomReset": "重置缩放",
+  "coloringGallery": "画廊",
+  "coloringHint": "提示",
+  "coloringAll": "全部",
+  "coloringStarted": "进行中",
+  "coloringFinished": "已完成",
+  "coloringCategory": "类别",
+  "coloringAllCategories": "全部类别",
+  "coloringRegions": "{n} 个区域",
+  "coloringEmpty": "这里还没有作品",
+  "coloringLoading": "正在加载画廊…",
+  "coloringLoadError": "无法加载作品，请检查网络后重试。",
+  "coloringOriginal": "查看原作",
+  "coloringEarlier": "旧版",
+  "textSize": "文字大小",
+  "expandWindow": "展开窗口",
+  "compactWindow": "恢复小窗",
+  "resizeWindow": "调整窗口大小，双击重置",
+  "shrinkWindow": "缩小窗口以查看聊天",
+  "closeKeep": "隐藏窗口并保留游戏进度",
+  "growWindow": "展开窗口",
+  "coloringOffline": "请联网后重新打开画廊。",
+  "coloringPictureLoading": "正在加载画作…",
+  "coloringPictureError": "画作加载失败，请检查网络后重试",
+  "coloringSavedVariants": "其他已保存的版本",
+  "helpOk": "知道了，开始游戏",
+  "fcTooMany": "一次最多可移动 {n} 张牌。请腾出一个空位或一列",
+  "dockSet": "聊天悬浮按钮",
+  "mlTitle": "九子棋",
+  "mlText": "先放棋子，再移动棋子。三子连线即可移除对方一子。你执浅色。",
+  "mlInHand": "手中",
+  "mlMill": "三子连线！",
+  "mlRemove": "请选择一枚对方棋子",
+  "goTitle": "围棋 9×9",
+  "goText": "围地吃子，双方连续停一手即终局。白贴 6.5 目。你执黑。",
+  "goBlack": "黑方",
+  "goWhite": "白方",
+  "goBlackTurn": "黑方走",
+  "goWhiteTurn": "白方走",
+  "goBlackWin": "黑方胜！",
+  "goWhiteWin": "白方胜！",
+  "goYour": "轮到你了",
+  "goPass": "停一手",
+  "goPassed": "停一手",
+  "goCaps": "已提 {n} 子",
+  "goEst": "当前",
+  "goIllegal": "此处不能落子",
+  "goScoreT": "棋子数加围住的空点数，白方加 6.5。",
+  "ngCross": "打叉",
+  "ngFill": "填色",
+  "ngPic": "图案",
+  "ngWas": "答案是：{p}",
+  "ngNext": "下一幅",
+  "ngRandom15": "随机 15×15",
+  "ngPicture": "图案 10×10",
+  "ng.heart": "爱心",
+  "ng.cat": "猫咪",
+  "ng.star": "星星",
+  "ng.moon": "月亮",
+  "ng.paw": "猫爪",
+  "ng.fish": "鱼",
+  "ng.tree": "树",
+  "ng.mushroom": "蘑菇",
+  "ng.note": "音符",
+  "ng.cup": "杯子",
+  "ng.umbrella": "雨伞",
+  "ng.bow": "蝴蝶结",
+  "ng.house": "房子",
+  "ng.ghost": "幽灵",
+  "srDone": "第 {n} 关通过！",
+  "srExtra": "已增加一个空管",
+  "srExtraUsed": "已使用额外空管",
+  "snLen": "长度",
+  "snTap": "滑动开始",
+  "snSwipe": "滑动转向",
+  "style": "棋子样式",
+  "styleClassic": "经典",
+  "styleFaces": "萌脸",
+  "styleNeon": "霓虹",
+  "styleGlobal": "跟随设置（{s}）",
+  "styleTitle": "本局游戏的样式",
+  "styleText": "只对这款游戏生效。默认样式可在主菜单设置中更改。",
+  "rvTitle": "黑白棋",
+  "rvText": "用己方棋子夹住对方的棋子即可翻转。你执黑先行。",
+  "rvPass": "无棋可走，跳过",
+  "c4Title": "四子棋",
+  "c4Text": "将棋子投入任意列，横、竖或斜向连成四子即获胜。你先走。",
+  "c4Red": "红方",
+  "c4Yellow": "黄方",
+  "c4RedTurn": "红方走",
+  "c4YellowTurn": "黄方走",
+  "c4RedWin": "红方胜！",
+  "c4YellowWin": "黄方胜！",
+  "bsTitle": "海战",
+  "bsText": "舰队随机部署：4 格舰 1 艘、3 格舰 2 艘、2 格舰 3 艘、1 格舰 4 艘。可重新部署，命中后可继续射击。",
+  "bsGo": "开战！",
+  "bsShuffle": "重新部署",
+  "bsSetup": "部署",
+  "bsYourShot": "轮到你射击",
+  "bsEnemy": "敌方",
+  "bsYours": "你的舰队",
+  "bsLeft": "舰船：{n}",
+  "bsSunk": "击沉！",
+  "mjLeft": "牌数",
+  "mjPairs": "配对",
+  "mjStuck": "没有可消除的对子",
+  "mjShuffle": "洗牌",
+  "ckCoins": "呼噜币",
+  "clRate": "每秒 {s} · 每次点击 {t}",
+  "clTap": "每次点击",
+  "clSec": "/秒",
+  "clAll": "全部收益",
+  "clHave": "拥有 {n}",
+  "clAway": "离线获得 {n} 呼噜币",
+  "clBoost": "金色爱心！30 秒内收益 ×7",
+  "clReset": "重新开始？",
+  "clResetT": "所有呼噜币和升级都将重置。",
+  "cl.paw": "软软猫爪",
+  "cl.yarn": "毛线球",
+  "cl.kitten": "小猫",
+  "cl.cream": "一碗奶油",
+  "cl.post": "猫抓板",
+  "cl.cafe": "猫咪咖啡馆",
+  "cl.moon": "月亮猫",
+  "cl.gold": "金色蝴蝶结",
+  "soon.mill": "九子棋",
+  "soon.go": "围棋 9×9",
+  "dkTitle": "杜拉克",
+  "dkText": "36 张牌的添牌玩法。点击纸牌进攻、防守或添牌。",
+  "dk1": "对战一名电脑玩家",
+  "dk2": "对战两名电脑玩家",
+  "dkDeck": "牌堆剩余",
+  "dkLoss": "傻瓜",
+  "dkFirst": "{p} 先出牌",
+  "dkYouAttack": "请进攻",
+  "dkYouDefend": "请防守",
+  "dkBotsTurn": "{a} 向 {d} 进攻",
+  "dkTake": "收牌",
+  "dkBito": "结束",
+  "dkEnough": "不再添牌",
+  "dkTakes": "{p} 收牌",
+  "dkYouFool": "你是最后的傻瓜",
+  "dkBotFool": "{p} 是最后的傻瓜！",
+  "tpStock": "牌堆",
+  "tpPeak": "清空山峰！+15",
+  "flPipes": "管道",
+  "flFill": "棋盘",
+  "flSolved": "已解开",
+  "flFillAll": "已全部连接，请填满棋盘",
+  "flDone": "完成！",
+  "flNext": "下一关",
+  "bsDown": "顶部下降了！",
+  "bsClear": "过关！",
+  "bsNext": "继续",
+  "gmTitle": "五子棋",
+  "gmText": "横、竖或斜向连成五子即获胜。你先走。",
+  "hrBot3": "毛毛",
+  "hrLeft": "左边",
+  "hrRight": "右边",
+  "hrAcross": "对面",
+  "hrNone": "不传牌",
+  "hrPassTo": "选 3 张牌传给{d}",
+  "hrPassBtn": "传给{d}",
+  "hrBroken": "红心已破",
+  "hrMine": "你有 {n}",
+  "hrMoon": "{p} 全收！",
+  "hrHandEnd": "本轮结束",
+  "hrTitle": "红心大战",
+  "hrText": "避开红心（每张 1 分）和黑桃 Q（13 分）。有人达到 100 分时结束，最低分获胜。",
+  "lnNext": "接下来",
+  "lnNoPath": "没有可走的路径",
+  "pyPass": "跳过",
+  "pyStuck": "无牌可走",
+  "pyStuckT": "牌堆已翻完三次，且没有可配对的牌。",
+  "memPairs": "对子",
+  "memMovesShort": "步数",
+  "dpReroll": "重掷（{n}）",
+  "dpBonus": "上区奖励",
+  "dpTotal": "总分",
+  "dpRound": "轮次",
+  "dpSolo": "单人挑战纪录",
+  "dpVsAI": "对战电脑",
+  "dpTitle": "骰子扑克",
+  "dpText": "每轮最多掷三次。点击骰子保留点数，然后选择一行计分。",
+  "dpAIPick": "电脑：{k} — {n}",
+  "dp.n1": "一点",
+  "dp.n2": "二点",
+  "dp.n3": "三点",
+  "dp.n4": "四点",
+  "dp.n5": "五点",
+  "dp.n6": "六点",
+  "dp.three": "三条",
+  "dp.four": "四条",
+  "dp.full": "葫芦",
+  "dp.small": "小顺子",
+  "dp.large": "大顺子",
+  "dp.five": "五条",
+  "dp.chance": "机会",
+  "khBottom": "下方",
+  "khTop": "上方",
+  "khBottomTurn": "下方走",
+  "khTopTurn": "上方走",
+  "khBottomWin": "下方胜！",
+  "khTopWin": "上方胜！",
+  "khCapture": "吃子！",
+  "khAgain": "再走一次！",
+  "khTitle": "播棋",
+  "khText": "逆时针播种，最后一子落入己方储石槽可再走一次，落入己方空坑可吃掉对面的石子。",
+  "thBot1": "咪咪",
+  "thBot2": "汤姆",
+  "thBid": "叫分",
+  "thTrump": "王牌",
+  "thTarget": "目标分数",
+  "thPass": "不叫",
+  "thForced": "{p} 起叫 100 分",
+  "thGiveTo": "点击要交给 {p} 的牌",
+  "thKeep": "打 {n} 分",
+  "thRaised": "{p} 加叫到 {n} 分",
+  "thMarriage": "{p}：婚配 +{n}",
+  "thTook": "已得",
+  "thMade": "{p} 完成定约",
+  "thMadeYou": "你完成了定约",
+  "thFailedYou": "你未完成定约",
+  "thFailed": "{p} 未完成定约",
+  "thNext": "下一局",
+  "thBotWin": "{p} 获胜",
+  "thTo1000": "目标 1000 分",
+  "thTo500": "快速局，500 分",
+  "thTitle": "千分牌",
+  "thText": "与咪咪和汤姆对战。叫分争夺底牌，宣布婚配，完成定约。",
+  "sets": "花色",
+  "setDone": "完成一套！",
+  "fillEmpty": "请先填满空列",
+  "suits1": "单色",
+  "suits2": "双色",
+  "suits4": "四色",
+  "spTitle": "蜘蛛纸牌",
+  "spText": "按同一花色从 K 排到 A。可以整组移动同花色的连续牌。",
+  "chMove": "步数",
+  "chMat": "子力",
+  "chCheck": "将军！",
+  "chTitle": "国际象棋",
+  "chText": "你执白，可以悔棋。",
+  "chPromo": "升变",
+  "chQ": "后",
+  "chR": "车",
+  "chB": "象",
+  "chN": "马",
+  "ch.mate": "将死。",
+  "ch.stalemate": "无子可动且未被将军，和棋。",
+  "ch.fifty": "连续 50 回合无吃子或兵的移动。",
+  "ch.repeat": "相同局面出现三次。",
+  "ch.material": "子力不足，无法将死。",
+  "bg.long": "长棋",
+  "bg.short": "短棋",
+  "bgRoll": "掷骰子",
+  "bgOff": "收子",
+  "bgReset": "重走本轮",
+  "bgYouFirst": "你先走",
+  "bgAIFirst": "电脑先走",
+  "bgNoMoves": "无棋可走",
+  "bgMars": "加倍胜！对手还未收走任何棋子。",
+  "bgTitle": "双陆棋",
+  "bgText": "长棋：双方同向前进，不能击打。短棋：双方相向前进，单子可被击打。",
+  "bgVsAI": "对战电脑",
+  "bgCant": "这枚棋子现在不能移动",
+  "undo1": "撤销",
+  "erase": "擦除",
+  "notes": "笔记",
+  "hintW": "提示",
+  "mistakes": "错误",
+  "suTitle": "数独",
+  "streak": "连胜",
+  "resume": "继续",
+  "theme": "主题",
+  "themeLight": "浅色",
+  "themeDark": "深色",
+  "themeNeon": "霓虹",
+  "ckWhite": "白方",
+  "ckBlack": "黑方",
+  "ckWhiteTurn": "白方走",
+  "ckBlackTurn": "黑方走",
+  "ckWhiteWin": "白方胜！",
+  "ckBlackWin": "黑方胜！",
+  "soon": "即将推出",
+  "settings": "设置",
+  "skin": "三消棋子",
+  "skinNeon": "霓虹",
+  "skinGems": "水晶",
+  "skinFaces": "萌脸",
+  "vibration": "振动",
+  "on": "开",
+  "off": "关",
+  "done": "完成",
+  "resetRecords": "重置纪录",
+  "resetConfirm": "所有纪录和胜场数都将清零，游戏存档会保留。",
+  "yes": "是",
+  "cancel": "取消",
+  "soon.spider": "蜘蛛纸牌",
+  "soon.chess": "国际象棋",
+  "soon.backgammon": "双陆棋",
+  "soon.sudoku": "数独",
+  "soon.blocks": "方块消除",
+  "soon.clicker": "点击游戏",
+  "soon.freecell": "空当接龙",
+  "soon.mahjong": "麻将连连看",
+  "soon.reversi": "黑白棋",
+  "soon.four": "四子棋",
+  "soon.battleship": "海战",
+  "soon.durak": "杜拉克",
+  "soon.nonogram": "数织",
+  "soon.sort": "彩球分类",
+  "soon.snake": "贪吃蛇",
+  "soon.wordle": "猜单词",
+  "best": "最高分",
+  "score": "得分",
+  "movesLeft": "步数",
+  "mode": "模式",
+  "moves": "步数",
+  "time": "时间",
+  "mines": "地雷",
+  "wins": "胜场",
+  "combo": "连击 ×{n}！",
+  "shuffle": "无可用走法，正在洗牌",
+  "gameOver": "游戏结束",
+  "newRecord": "★ 新纪录 ★",
+  "playAgain": "再玩一次",
+  "chooseMode": "其他模式",
+  "newGameQ": "重新开始？",
+  "newGame": "新游戏",
+  "youWin": "你赢了！",
+  "youLose": "爆炸！",
+  "undo": "撤销上一步",
+  "match3": "三消",
+  "modeText": "四连生成闪电，拐角生成炸弹，五连生成彩虹炸弹。交换两个道具可同时触发。",
+  "modeMoves": "{n} 步",
+  "modeRelax": "无尽",
+  "g2048win": "你合成了 2048！",
+  "keepGoing": "继续",
+  "minesLose": "踩到地雷了，再来一次？",
+  "level": "关卡",
+  "lvE": "简单",
+  "lvM": "中等",
+  "lvH": "困难",
+  "flagOn": "点击插旗",
+  "flagOff": "点击翻开",
+  "autoFinish": "结束",
+  "kDraw1": "翻一张",
+  "kDraw3": "翻三张",
+  "kTitle": "重新发牌",
+  "ckYou": "你",
+  "ckAI": "电脑",
+  "ckCyan": "青方",
+  "ckPink": "粉方",
+  "ck.ai1": "简单",
+  "ck.ai2": "中等",
+  "ck.ai3": "困难",
+  "ck.pvp": "双人",
+  "ckYourTurn": "轮到你了",
+  "ckThinking": "电脑思考中…",
+  "ckCyanTurn": "青方走",
+  "ckPinkTurn": "粉方走",
+  "ckDraw": "平局",
+  "ckAIWin": "电脑获胜",
+  "ckCyanWin": "青方胜！",
+  "ckPinkWin": "粉方胜！",
+  "ckTitle": "俄式跳棋",
+  "ckText": "俄式规则：有子必吃，王棋可以远跳。你执下方浅色棋子。",
+  "ckMust": "必须吃子",
+  "language": "语言",
+  "autoLanguage": "自动"
+};
+HELP['zh-CN'] = {
+  "match3": "交换相邻的两枚棋子，可以滑动，也可以依次点击。横向或纵向连成三枚相同棋子即可消除。\n四连生成闪电，可清除一行或一列。拐角或十字生成 3×3 炸弹，五连生成能清除一种颜色的彩虹炸弹。交换两个道具可同时触发。\n在限步模式下，用 30 步尽量多得分。",
+  "clicker": "点击猫咪获得呼噜币，用来升级点击收益或自动收益。\n抓住飞过的金色爱心，30 秒内收益变为 7 倍。离线时以一半速度累积，最多 8 小时。",
+  "blocks": "把下方的方块拖到 8×8 棋盘上，填满一行或一列即可消除。三块都放完才会出现新方块。\n同时或连续消除多条线可获得加成。无处可放时游戏结束。",
+  "lines": "选中彩球，再点击空格或直接拖动。只有上下左右有空路时才能移动。\n横、竖或斜向连成至少五个同色球即可消除。若没有消除，会增加三个球，颜色显示在上方。棋盘填满时结束。",
+  "bubbles": "按住并拖动瞄准，松开发射。泡泡可以在墙壁上反弹。至少三个同色泡泡相连即可消除，悬空的泡泡掉落可额外得分。\n点右边的小泡泡交换当前和下一个泡泡。未消除时顶部会逐渐下降，别让泡泡碰到底部虚线。",
+  "sort": "依次点击两个管子或直接拖动，将最上面的球移到空管或顶部同色的管子里。每管最多四个球。\n让每个管子里的球颜色一致。卡住时可撤销，每关还可增加一个空管。",
+  "g2048": "上下左右滑动，让所有数字一起移动。相同数字碰撞会合并，合成 2048 后还可以继续挑战。\n棋盘已满且无法合并时游戏结束。",
+  "flow": "拖动连线，连接每对同色端点。线不能交叉，所有格子都要填满。\n从端点重新拖动可修改路线。",
+  "snake": "滑动开始，再滑动改变方向。吃到食物会变长，避免撞墙或撞到自己。",
+  "mahjong": "点击两张相同的牌即可消除。只有上面没有其他牌，且左侧或右侧空着的牌可以选。被挡住的牌会变暗。\n清空牌面即可获胜。卡住时可用提示、撤销或洗牌。",
+  "klondike": "将纸牌按花色从 A 到 K 放入右上方的四个基础堆。下方各列按红黑交替、点数递减排列，空列只能放 K。\n点击牌堆翻一张或三张牌。点击纸牌可自动移动，也可拖动或撤销。",
+  "spider": "按点数递减叠牌，同花色的连续牌可以整组移动。同一花色从 K 到 A 排齐即可移走。\n先填满空列，再从牌堆发牌。清空所有牌即可获胜。",
+  "freecell": "按红黑交替、点数递减排列纸牌。左上方的空位可各存一张牌。空位和空列越多，一次可移动的牌越多。\n按花色从 A 到 K 收齐全部纸牌即可获胜。",
+  "pyramid": "选择两张未被遮挡且点数相加为 13 的牌。A 算 1，J 算 11，Q 算 12，K 可单独移除。\n也可以使用弃牌堆顶的牌。点击牌堆翻牌，最多翻三轮。清空金字塔即可获胜。",
+  "tripeaks": "选择比弃牌堆顶大一点或小一点的明牌，K 和 A 相连。连续消除和清空山峰都有奖励。\n无牌可接时点击牌堆。清空三座山峰即可获胜。",
+  "durak": "使用 36 张牌。用同花色更大的牌或王牌防守，王牌只能用更大的王牌压住。\n添牌必须与桌上某张牌的点数相同。无法防守就收牌。牌堆用尽后，最后手里还有牌的人输。",
+  "thousand": "三人用 24 张牌。A、10、K、Q、J 分别值 11、10、4、3、2 分。叫分最高者拿三张底牌，再给对手各一张，可继续加叫。\n必须跟花色，没有时必须出王牌。同花色 K 和 Q 组成婚配，领出其中一张可宣布王牌并得分（♥100、♦80、♣60、♠40）。\n完成定约加叫分，否则扣叫分。目标为 1000 或 500 分。",
+  "hearts": "按提示选三张牌传给对手。必须跟花色，没有时才能出其他花色。每墩由领出花色中点数最大者收走。\n每张红心计 1 分，黑桃 Q 计 13 分。全收则其他人各加 26 分。有人达到 100 分时，得分最低者获胜。",
+  "coloring": "选择画作，再选下方的颜色，点击对应编号的区域上色。灰色格纹表示当前颜色。\n双指缩放，放大后拖动画面。电脑上也可按住 Shift 滚动滚轮。找不到区域时点击提示。进度会自动保存。",
+  "sudoku": "在空格中填入 1 到 9。每行、每列和每个 3×3 宫内的数字不能重复。\n选中格子后点击数字，可用笔记记录候选数字，也可擦除或撤销。",
+  "nonogram": "根据行列提示填格子。数字表示连续填色的格数，例如 2 3 表示先填两格，至少空一格，再填三格。\n点击或沿直线拖动填色，切换到打叉模式可标记空格。满足所有提示即可完成图案。",
+  "memory": "每次翻开两张牌，图案相同即可配对。记住牌的位置，用尽量少的步数找出所有对子。",
+  "mines": "翻开所有没有地雷的格子。数字表示周围八格中的地雷数量。\n切换到插旗模式，标出怀疑有地雷的位置。踩到地雷即失败。",
+  "battleship": "舰队随机部署，开战前可以重新排列。点击敌方海域射击，命中后可继续射击。\n先击沉对方所有舰船的一方获胜。",
+  "dicepoker": "每轮有五枚骰子，最多掷三次。点击要保留的骰子，然后重掷其余骰子。选择一行计分，每行只能用一次。\n上区按对应点数求和，达到 63 分奖励 35 分。下区有三条、四条、葫芦、顺子、五条和机会。共 13 轮，总分最高者胜。",
+  "checkers": "你执下方浅色棋子。沿斜线前进，跳过对方棋子即可吃子。有子必吃，能连跳就必须继续。\n到达底线后升为王棋，可沿斜线远走。吃光对手棋子或让对手无路可走即可获胜。",
+  "chess": "你执白先行。点击棋子再选择目标格。王每次走一格，后走直线和斜线，车走直线，象走斜线，马走日字。\n兵直走斜吃，到达底线可升变。被将军时必须解围。将死对方的王即可获胜，可悔棋。",
+  "backgammon": "掷骰子后按两个点数移动棋子，双骰相同可走四次。将全部棋子移入本垒后即可收子，先收完者胜。\n长棋双方同向前进，不能击打。短棋双方相向前进，可以击打落单的棋子，被击打的棋子必须先重新入场。",
+  "reversi": "你执黑先行。落子后必须沿横、竖或斜线夹住对方的棋子，被夹住的棋子全部翻转。\n无处可下时跳过。双方都不能落子时，棋子多的一方获胜。",
+  "four": "点击一列让棋子落到最下方的空位。先横向、纵向或斜向连成四子的一方获胜。",
+  "gomoku": "在交叉点上落子，先横、竖或斜向连成五子即获胜。注意防守对方的活三和四连。",
+  "go": "在交叉点落子，上下左右相连的同色棋子组成一块。没有气的棋子会被提走。禁止自杀和立即回提劫子。\n双方连续停一手即终局。按己方棋子和围住的空点计分，白方加 6.5。",
+  "mill": "双方轮流放置各九枚棋子，放完后沿线移到相邻空点。三子连线可移除对方一子，优先选择未连成线的棋子。\n只剩三枚时可以飞到任意空点。少于三枚或无路可走即失败。",
+  "kalah": "点击下排的坑，将石子逆时针逐个播入各坑和右侧己方储石槽。最后一子落入储石槽可再走一次。\n最后一子落入己方空坑，可收走它和对面的石子。一方无子时，另一方收走剩余石子，储石槽内石子多者获胜。"
+};
+var ZH_NAMES = {
+  "2048": "2048",
+  "Match 3": "三消",
+  "Purr Clicker": "猫咪点击",
+  "Block Blast": "方块消除",
+  "Color Lines": "彩球连线",
+  "Bubble Shooter": "泡泡龙",
+  "Ball Sort": "彩球分类",
+  "Museum": "博物馆",
+  "Nature": "自然",
+  "Animals": "动物",
+  "Modern Art": "现代艺术",
+  "Cities": "城市",
+  "Night Sky": "夜空",
+  "Portraits": "肖像",
+  "Still Life": "静物",
+  "Scenes": "生活场景",
+  "Color by Number": "数字填色",
+  "Connect Colors": "彩色连线",
+  "Snake": "贪吃蛇",
+  "Mahjong": "麻将消除",
+  "Klondike": "经典接龙",
+  "Spider": "蜘蛛纸牌",
+  "FreeCell": "空当接龙",
+  "Pyramid": "金字塔纸牌",
+  "TriPeaks": "三峰纸牌",
+  "Durak": "杜拉克",
+  "Thousand": "千分牌",
+  "Hearts": "红心大战",
+  "Sudoku": "数独",
+  "Nonograms": "数织",
+  "Memory": "记忆翻牌",
+  "Minesweeper": "扫雷",
+  "Battleship": "海战",
+  "Dice Poker": "骰子扑克",
+  "Checkers": "俄式跳棋",
+  "Chess": "国际象棋",
+  "Backgammon": "双陆棋",
+  "Reversi": "黑白棋",
+  "Connect Four": "四子棋",
+  "Gomoku": "五子棋",
+  "Go 9×9": "围棋 9×9",
+  "Mill": "九子棋",
+  "Kalah": "播棋",
+  "Political Drama": "政治戏剧",
+  "Murnau": "穆尔瑙",
+  "Baby (Cradle)": "婴儿（摇篮）",
+  "Dance Hall Bellevue [obverse]": "贝尔维尤舞厅（正面）",
+  "The Visit - Couple and Newcomer": "来访者：一对情侣与新来者",
+  "People by the Blue Lake": "蓝湖边的人们",
+  "Still Life with Bottles and Fruit": "静物：瓶子与水果",
+  "Red Path, St. Prex": "圣普雷的红色小径",
+  "Frosty Day": "霜日",
+  "Weasels at Play": "嬉戏的鼬鼠",
+  "Siberian Dogs in the Snow": "雪中的西伯利亚犬",
+  "Woman with a Cat": "抱猫的女子",
+  "Cat and Kittens": "猫和小猫",
+  "Head of a Dog": "狗的头像",
+  "The Artist's Dog Flèche": "画家的爱犬弗莱什",
+  "The Cat": "猫",
+  "Tama, the Japanese Dog": "日本犬玉",
+  "Tiger and Snake": "虎与蛇",
+  "The White Horse": "白马",
+  "The Square of Saint Mark's, Venice": "威尼斯圣马可广场",
+  "Snow in New York": "纽约的雪",
+  "The Houses of Parliament, Sunset": "日落时的国会大厦",
+  "Paris, rue du Havre": "巴黎勒阿弗尔街",
+  "Pont Neuf, Paris": "巴黎新桥",
+  "Waterloo Bridge, London, at Dusk": "暮色中的伦敦滑铁卢桥",
+  "Notre Dame de Paris": "巴黎圣母院",
+  "Lake Albano, Sunset": "阿尔巴诺湖日落",
+  "Sunset in the Woods": "林中日落",
+  "Sunset on the River": "河上日落",
+  "Sunset at Scheveningen:  A Fleet of Fishing Vessels at Anchor": "斯海弗宁恩的落日：停泊的渔船",
+  "Keelmen Heaving in Coals by Moonlight": "月光下装煤的船工",
+  "Moonlit Landscape with Bridge": "月光下的桥与风景",
+  "Harvest Moon": "丰收之月",
+  "The Haystack and the Moon": "干草堆与月亮",
+  "The Japanese Footbridge": "日本桥",
+  "Hillside Cottage": "山坡上的小屋",
+  "Flowers in an Urn": "瓶花",
+  "Entrance to the Grand Canal from the Molo, Venice": "从威尼斯码头望向大运河入口",
+  "Girl with the Red Hat": "戴红帽的女孩",
+  "American Flamingo": "美洲红鹳",
+  "Roses": "玫瑰",
+  "Arctic Hare": "北极兔",
+  "Sudden Shower over Shin-Ōhashi Bridge and Atake": "大桥安宅骤雨",
+  "Wheat Field with Cypresses": "有柏树的麦田",
+  "By the Seashore": "海滨",
+  "Still Life with Apples and a Pot of Primroses": "静物：苹果与一盆报春花",
+  "Young Woman with a Water Pitcher": "持水壶的年轻女子",
+  "Irises": "鸢尾花",
+  "Boating": "泛舟",
+  "The Love Song": "情歌",
+  "Self-Portrait with a Straw Hat": "戴草帽的自画像",
+  "Basket of Flowers": "花篮",
+  "The Monet Family in Their Garden at Argenteuil": "阿让特伊花园里的莫奈一家",
+  "Self-Portrait": "自画像",
+  "Sunflowers": "向日葵",
+  "A Woman Seated beside a Vase of Flowers": "坐在花瓶旁的女子",
+  "Self-Portrait with Two Pupils": "与两名学生的自画像",
+  "Shoes": "鞋子",
+  "Study of a Young Woman": "年轻女子习作",
+  "The Third-Class Carriage": "三等车厢",
+  "Woman in a Riding Habit": "穿骑装的女子",
+  "Young Lady in 1866": "1866 年的少女",
+  "The Death of Socrates": "苏格拉底之死",
+  "Under the Wave off Kanagawa": "神奈川冲浪里",
+  "Four Seasons in One Head": "四季合一的头像",
+  "Robert Delaunay": "罗伯特·德劳内",
+  "Alexej von Jawlensky": "阿列克谢·冯·雅夫连斯基",
+  "Gustav Klimt": "古斯塔夫·克林姆特",
+  "Ernst Ludwig Kirchner": "恩斯特·路德维希·基希纳",
+  "August Macke": "奥古斯特·马克",
+  "Franz Marc": "弗朗茨·马尔克",
+  "Auguste Renoir": "奥古斯特·雷诺阿",
+  "American 19th Century": "19 世纪美国画家",
+  "Henri de Toulouse-Lautrec": "亨利·德·图卢兹-洛特雷克",
+  "Edouard Manet": "爱德华·马奈",
+  "Eugène Delacroix": "欧仁·德拉克洛瓦",
+  "John Constable": "约翰·康斯特布尔",
+  "Canaletto": "卡纳莱托",
+  "Robert Henri": "罗伯特·亨利",
+  "Claude Monet": "克劳德·莫奈",
+  "Jean Béraud": "让·贝罗",
+  "Robert William Vonnoh": "罗伯特·威廉·沃诺",
+  "George Inness": "乔治·英尼斯",
+  "Charles-François Daubigny": "夏尔-弗朗索瓦·多比尼",
+  "Hendrik Willem Mesdag": "亨德里克·威廉·梅斯达赫",
+  "Joseph Mallord William Turner": "约瑟夫·马洛德·威廉·特纳",
+  "Aert van der Neer": "阿尔特·范德内尔",
+  "Jean-Charles Cazin": "让-夏尔·卡赞",
+  "Helen Allingham": "海伦·阿林厄姆",
+  "Jan van Huysum": "扬·范·海瑟姆",
+  "Johannes Vermeer": "约翰内斯·维米尔",
+  "Robert Havell, Jr., after John James Audubon": "小罗伯特·哈维尔，依约翰·詹姆斯·奥杜邦原作",
+  "Vincent van Gogh": "文森特·梵高",
+  "John James Audubon": "约翰·詹姆斯·奥杜邦",
+  "Utagawa Hiroshige": "歌川广重",
+  "Paul Cézanne": "保罗·塞尚",
+  "Édouard Manet": "爱德华·马奈",
+  "Edward Burne-Jones": "爱德华·伯恩-琼斯",
+  "Rembrandt van Rijn": "伦勃朗·范·莱因",
+  "Edgar Degas": "埃德加·德加",
+  "Adélaïde Labille-Guiard": "阿德莱德·拉比耶-吉亚尔",
+  "Honoré Daumier": "奥诺雷·杜米埃",
+  "Gustave Courbet": "居斯塔夫·库尔贝",
+  "Jacques Louis David": "雅克-路易·大卫",
+  "Katsushika Hokusai": "葛饰北斋",
+  "Giuseppe Arcimboldo": "朱塞佩·阿尔钦博托"
+};
 
 // ── neon.js ──
 // Фишки и неоновые значки. Всё — SVG-строки; градиенты кристаллов лежат один раз
@@ -4136,7 +4724,7 @@ function mjFaceOld(f) {
     var d = f - 17;
     s = '<text x="32" y="38" text-anchor="middle" font-size="30" font-weight="900" font-family="Georgia,serif" fill="' + (TH() === 'neon' ? NEON.pk : R) + '">' + d + '</text>' + glow('<path d="M18 54h28M24 48l8 10 8-10"/>', TH() === 'neon' ? NEON.vi : '#2a2230', 2);
   } else if (f < 31) {  // ветры
-    var lt = (LANG === 'ru' ? ['С', 'В', 'Ю', 'З'] : ['N', 'E', 'S', 'W'])[f - 27];
+    var lt = (LANG === 'zh-CN' ? ['北', '东', '南', '西'] : LANG === 'ru' ? ['С', 'В', 'Ю', 'З'] : ['N', 'E', 'S', 'W'])[f - 27];
     s = '<text x="32" y="50" text-anchor="middle" font-size="38" font-weight="900" font-family="Georgia,serif" fill="' + (TH() === 'neon' ? NEON.cy : '#1f2a5a') + '">' + lt + '</text>';
   } else if (f < 34) {  // драконы
     var dc = [R, G, B][f - 31];

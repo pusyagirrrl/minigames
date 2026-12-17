@@ -640,3 +640,5 @@ background:var(--bg);display:flex;flex-direction:column;border-radius:24px;borde
 /* 1.11.0: крестик в игре прячет окно, не закрывая партию */
 .pg-x{display:none}
 #pg-root.pg-ingame .pg-window-actions .pg-x{display:grid}
+
+#pg-root .pg-seg[data-k="lang"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
