@@ -1,9 +1,9 @@
-// PUSYA GAMES 1.11.1
+// PUSYA GAMES 1.11.2
 (function (platform) {
 'use strict';
 // ── core.js ──
 // PUSYA GAMES v1.0 — ядро: окно, меню игр, хранилище, окна-диалоги.
-var VERSION = '1.11.1';
+var VERSION = '1.11.2';
 
 // Окно живёт в документе фрагмента. При повторном монтировании старая копия
 // снимает свои обработчики и удаляет свой корень.
@@ -268,7 +268,7 @@ function ensureDock() {
 function hub() {
   cur = null;
   backBtn.innerHTML = IC.close;
-  setTitle('PUSYA <i>GAMES</i>', true, null);
+  setTitle('PUSYA <i>GAMES</i> <small style="font-size:11px;font-weight:500;letter-spacing:0;text-shadow:none;color:var(--mu)">v' + VERSION + '</small>', true, null);
   setTools([{ ic: IC.gear, fn: settings }]);
   statsEl.innerHTML = '';
   bodyEl.innerHTML = '';
